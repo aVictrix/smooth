@@ -93,6 +93,8 @@ struct TrayMenu {
 
 /// After this many failures the taskbar comes back while we keep trying.
 const GIVE_BACK: u32 = 3;
+/// How often the volumes of all programs are read while they are shown.
+pub const MIXER: Duration = Duration::from_millis(900);
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
@@ -542,6 +544,7 @@ impl App {
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
             self.listening = player.clone();
+            let _ = self.to.audio.send(audio::Cmd::Refresh);
             if let Some(app) = player {
                 audio::listen(app, self.link.post(Msg::Levels));
             } else {
@@ -1787,7 +1790,12 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound));
+        let watch = match w {
+            What::Quick(Quick::Sound) => Some(MIXER),
+            // It shows one of them, and hears at once when another player starts.
+            What::Home if self.st.cfg.home.media => Some(Duration::from_secs(10)),
+            _ => None,
+        };
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
@@ -1867,7 +1875,7 @@ impl App {
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }
-        let _ = self.to.audio.send(audio::Cmd::Watch(false));
+        let _ = self.to.audio.send(audio::Cmd::Watch(None));
         self.focus = None;
         self.soft = false;
         self.switch_cursor = None;

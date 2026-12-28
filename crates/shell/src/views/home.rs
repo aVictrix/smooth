@@ -1,12 +1,14 @@
 //! The pill's main panel: music, timer, things kept, the day.
-use super::bar::{greeting, music_color};
+use super::bar::{greeting, music_color, percent};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
+use smooth_core::color::Color;
 use smooth_core::date::{clock, countdown, minutes};
 use smooth_core::i18n::{capital, long_date, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
+use smooth_platform::audio;
 
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
@@ -42,7 +44,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
-        y += 116.0 + 10.0;
+        y += media_height(st) + 10.0;
     }
     if h.timer || st.timer.is_some() {
         y += 52.0 + 10.0;
@@ -79,7 +81,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if h.media && st.track.is_some() {
-        media(ui, a.cut_top(116.0));
+        media(ui, a.cut_top(media_height(st)));
         a.cut_top(10.0);
     }
     // One that runs can always be stopped here.
@@ -142,6 +144,45 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
+/// The volume of the player itself. `None`: it cannot be told which program it is.
+fn player_sound<'a>(st: &'a State, app: &str) -> Option<&'a audio::Session> {
+    let its = |exe: &str| st.sound.sessions.iter().find(|s| !exe.is_empty() && s.exe.eq_ignore_ascii_case(exe));
+    // Its window knows best; some players go by a name that says nothing.
+    if let Some(s) = st.wins.iter().filter(|w| !app.is_empty() && w.aumid.eq_ignore_ascii_case(app)).find_map(|w| its(&w.exe)) {
+        return Some(s);
+    }
+    let mut all = st.sound.sessions.iter().filter(|s| s.is(app));
+    all.next().filter(|_| all.next().is_none())
+}
+const VOLUME: f32 = 30.0;
+/// The list of programs arrives a moment after the panel opens. Until then there is room for it, so that nothing jumps.
+fn has_volume(st: &State) -> bool {
+    st.sound.sessions.is_empty() || st.track.as_ref().is_some_and(|t| player_sound(st, &t.app).is_some())
+}
+fn media_height(st: &State) -> f32 {
+    116.0 + if has_volume(st) { VOLUME } else { 0.0 }
+}
+fn player_volume(ui: &mut Ui, mut r: Rect, app: &str, tint: Color) {
+    let (st, c) = (ui.st, ui.c);
+    r.cut_top(VOLUME - 22.0);
+    let icon = r.cut_left(26.0).center(26.0, 26.0);
+    r.cut_left(10.0);
+    let number = r.cut_right(42.0);
+    let bar = rect(r.x, r.cy() - 2.0, r.w, 4.0);
+    ui.p.fill(bar, 2.0, c.track);
+    let Some(s) = player_sound(st, app) else { return };
+    let v = if s.muted { 0.0 } else { s.volume };
+    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
+    ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
+    ui.right(&percent(v), number, 11.5, 400, c.dim);
+    let name = st.app_name(&s.exe);
+    ui.icon_button(icon, if v == 0.0 { g::MUTE } else { g::VOLUME[2] }, if s.muted { tr("Unmute") } else { tr("Mute") }, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
+    let line = ui.spot(r, &format!("{}: {name}", tr("Volume")), 0.0, Act::Slide(Slide::App(s.exe.clone())));
+    line.role = Role::Slider;
+    line.glow = None;
+    line.value = v;
+}
+
 fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
@@ -149,6 +190,10 @@ fn media(ui: &mut Ui, r: Rect) {
     let open = player_target(st, &t.app);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
+    if has_volume(st) {
+        let row = a.cut_bottom(VOLUME);
+        player_volume(ui, row, &t.app, tint);
+    }
     let cover = a.cut_left(92.0);
     match &st.cover {
         Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
@@ -428,4 +473,21 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
     ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+}
+
+#[test]
+fn the_volume_on_the_music_card_is_that_of_the_player() {
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+    let mut st = State::new(Default::default(), look);
+    let ses = |exe: &str| audio::Session { exe: exe.into(), volume: 0.5, muted: false, playing: true };
+    st.sound.sessions = vec![ses(r"C:\Apps\Spotify.exe"), ses(r"C:\Apps\firefox.exe"), ses("")];
+    let found = |st: &State, app: &str| player_sound(st, app).map(|s| s.exe.clone());
+    assert_eq!(found(&st, "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify").as_deref(), Some(r"C:\Apps\Spotify.exe"));
+    // A name that says nothing: only its window tells.
+    assert_eq!(found(&st, "308046B0AF4A39CB"), None);
+    st.wins.push(smooth_platform::wins::Win { hwnd: 1, title: String::new(), aumid: "308046B0AF4A39CB".into(), exe: r"C:\Apps\firefox.exe".into(), pid: 1, minimized: false, monitor: 1 });
+    assert_eq!(found(&st, "308046B0AF4A39CB").as_deref(), Some(r"C:\Apps\firefox.exe"));
+    // Two programs of that name: rather none than the wrong one.
+    st.sound.sessions.push(ses(r"D:\Other\Spotify.exe"));
+    assert_eq!(found(&st, "Spotify.exe"), None);
 }

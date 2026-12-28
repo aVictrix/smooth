@@ -54,7 +54,7 @@ fn main() {
             }
             "audio" => {
                 let tx = audio::start(show("sound"));
-                let _ = tx.send(audio::Cmd::Watch(true));
+                let _ = tx.send(audio::Cmd::Watch(Some(std::time::Duration::from_millis(900))));
                 audio::listen(String::new(), show("levels"));
                 wait(700);
                 audio::stop_listening();

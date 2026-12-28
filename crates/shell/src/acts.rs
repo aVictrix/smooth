@@ -308,7 +308,7 @@ impl App {
             }
             Act::Mixer => {
                 self.st.mixer ^= true;
-                let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer));
+                let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer.then_some(crate::app::MIXER)));
                 self.dirty |= topic::SOUND;
             }
             Act::Mute => {

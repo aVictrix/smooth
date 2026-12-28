@@ -26,6 +26,13 @@ pub struct Session {
     pub muted: bool,
     pub playing: bool,
 }
+impl Session {
+    /// Is this the program that calls itself `app` in the media controls?
+    pub fn is(&self, app: &str) -> bool {
+        let stem = std::path::Path::new(&self.exe).file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        stem.len() > 2 && app.to_lowercase().contains(&stem)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Sound {
     pub volume: f32,
@@ -45,8 +52,8 @@ pub enum Cmd {
     Device(String),
     Session(String, f32),
     SessionMute(String, bool),
-    /// Keep the per-app list fresh; only while someone is looking at it.
-    Watch(bool),
+    /// Read the per-app list again this often; only while someone is looking at it.
+    Watch(Option<Duration>),
 }
 
 #[interface("f8679f50-850a-41cf-9c72-430f290290c8")]
@@ -235,7 +242,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let _ = e.RegisterEndpointNotificationCallback(&on_device);
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
-        let mut watch = false;
+        let mut watch = None;
         let mut next = Cmd::Refresh;
         // Taken from the queue, but not yet its turn.
         let mut kept = None;
@@ -299,7 +306,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
-                if watch {
+                if watch.is_some() {
                     now.sessions = sessions(d);
                 }
             }
@@ -309,7 +316,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             }
             next = match kept.take() {
                 Some(c) => c,
-                None => match if watch { rx.recv_timeout(Duration::from_millis(900)) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) } {
+                None => match watch.map_or_else(|| rx.recv().map_err(|_| RecvTimeoutError::Disconnected), |t| rx.recv_timeout(t)) {
                     Ok(c) => c,
                     Err(RecvTimeoutError::Timeout) => Cmd::Refresh,
                     Err(_) => break,
@@ -385,12 +392,7 @@ fn peak(d: &IMMDevice) -> f32 {
 }
 /// The player itself, then the usual output with any sound at all, then the loudest.
 fn rank(app: &str, playing: &[Session], peak: f32, usual: bool) -> (bool, bool, f32) {
-    let app = app.to_lowercase();
-    let its = |s: &Session| {
-        let stem = std::path::Path::new(&s.exe).file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-        s.playing && stem.len() > 2 && app.contains(&stem)
-    };
-    (playing.iter().any(its), usual && peak > 0.0, peak)
+    (playing.iter().any(|s| s.playing && s.is(app)), usual && peak > 0.0, peak)
 }
 
 const N: usize = 1024;
