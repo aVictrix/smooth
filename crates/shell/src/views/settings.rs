@@ -1,6 +1,5 @@
 //! Settings. Each page is a list of rows; every change applies at once.
 use super::bar::{limit, utc};
-use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::color::Color;
@@ -40,9 +39,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut nav = a.cut_left(NAV).inset(12.0, 14.0);
     let mut top = nav.cut_top(46.0);
     top.cut_left(8.0);
-    mark(ui, top.cut_left(22.0).center(20.0, 20.0));
-    top.cut_left(10.0);
-    ui.text(smooth_core::APP, top, 15.0, 600, c.text);
+    ui.text(smooth_core::NAME, top, 30.0, 700, c.text);
     nav.cut_top(6.0);
     for x in Page::ALL {
         let r = nav.cut_top(40.0).inset(0.0, 1.5);
@@ -63,7 +60,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
-    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::CloseSettings);
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -299,6 +296,11 @@ fn rows(l: &mut List, p: Page) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
+            if cfg.bar.order.contains(&Island::Settings) {
+                let id = || super::bar::SETTINGS.to_string();
+                let (label, act) = if cfg.bar.icons.contains_key(super::bar::SETTINGS) { (tr("Original icon"), Act::ResetIcon(id())) } else { (tr("Change icon…"), Act::ChooseIcon(id())) };
+                l.button(island_name(Island::Settings), "", label, act);
+            }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
@@ -493,21 +495,21 @@ fn rows(l: &mut List, p: Page) {
         Page::Privacy => {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
-            l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
+            l.note(tr("Login codes are forgotten when A closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
-            l.section(smooth_core::APP);
+            l.section(smooth_core::NAME);
             let u = &st.update;
             let title = format!("{} {}", tr("Version"), Version::own());
             let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
                 _ if !crate::update::OFFICIAL => drop(l.row(&title, tr("A copy with changes of its own; official versions would replace them"), 0.0)),
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-                (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
+                (_, Some(r)) => l.button(&title, &tr("A {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
                 (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
                 (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
@@ -632,8 +634,8 @@ fn search_box(l: &mut List) {
         l.ui.p.icon(g::SEARCH, a.cut_left(18.0), 15.0, c.dim);
         a.cut_left(8.0);
         if typed {
-            l.ui.text(smooth_core::APP, a, 15.0, 400, c.text);
-            let w = l.ui.p.measure(smooth_core::APP, 15.0, 400);
+            l.ui.text(smooth_core::NAME, a, 15.0, 400, c.text);
+            let w = l.ui.p.measure(smooth_core::NAME, 15.0, 400);
             l.ui.p.fill(rect(a.x + w + 1.0, a.cy() - 10.5, 1.6, 21.0), 0.8, c.caret());
         } else {
             l.ui.text(tr("Search apps, files and the web"), a, 15.0, 400, c.faint);

@@ -51,6 +51,8 @@ pub enum What {
 pub enum Quick {
     Main,
     Tray,
+    /// Which small buttons there are.
+    Tiles,
     Wifi,
     Bluetooth,
     Sound,
@@ -230,6 +232,7 @@ pub enum Act {
     Open(What),
     Toggle(What),
     Close,
+    CloseSettings,
     App(String),
     Windows(String),
     Launch(String),

@@ -22,6 +22,10 @@ choice!(
     AppsOn { Everywhere, MainAndOwn, Own }
 );
 choice!(
+    /// The small buttons of quick settings.
+    Tile { Quiet, Dark, Screenshot, Picker, NightLight, Focus, Cast, Accessibility, Clipboard, ShowDesktop, Lock, Sleep }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -151,6 +155,7 @@ pub struct Config {
     pub look: Look,
     pub bar: Bar,
     pub home: Home,
+    pub quick: QuickCfg,
     pub weather: WeatherCfg,
     pub search: SearchCfg,
     pub alerts: Alerts,
@@ -275,6 +280,13 @@ pub struct Home {
     pub notifications: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuickCfg {
+    /// In the order they are shown.
+    pub tiles: Vec<Tile>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -496,7 +508,12 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: false, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+    }
+}
+impl Default for QuickCfg {
+    fn default() -> Self {
+        Self { tiles: vec![Tile::Quiet, Tile::Dark, Tile::Screenshot, Tile::Picker, Tile::NightLight] }
     }
 }
 impl Default for WeatherCfg {
@@ -564,6 +581,7 @@ impl Config {
             look: section(&t, "look"),
             bar: section(&t, "bar"),
             home: section(&t, "home"),
+            quick: section(&t, "quick"),
             weather: section(&t, "weather"),
             search: section(&t, "search"),
             alerts: section(&t, "alerts"),
@@ -610,6 +628,13 @@ impl Config {
             }
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        let mut seen = vec![];
+        self.quick.tiles.retain(|t| {
+            !seen.contains(t) && {
+                seen.push(*t);
+                true
+            }
+        });
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {
@@ -652,6 +677,13 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
+    #[test]
+    fn the_buttons_of_quick_settings_stay_as_arranged() {
+        let mut c = Config::parse("[quick]\ntiles = [\"cast\", \"quiet\", \"cast\"]");
+        assert_eq!(c.quick.tiles, [Tile::Cast, Tile::Quiet]);
+        c.quick.tiles.clear();
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
     #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
         let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");

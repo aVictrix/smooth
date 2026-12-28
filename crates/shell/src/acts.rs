@@ -62,7 +62,7 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
-            Act::Close if matches!(self.panel(), Some(What::Settings(_))) => self.shut(true),
+            Act::CloseSettings => self.close_settings(),
             Act::Close => self.close(true),
 
             Act::App(id) => self.app(&id, at.monitor),
@@ -102,7 +102,7 @@ impl App {
             }
             Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
             Act::ChooseIcon(id) => {
-                self.make_room();
+                self.close(false);
                 jobs::choose_icon(&self.link, id);
             }
             Act::ResetIcon(id) => self.set(|c| {
@@ -415,20 +415,20 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::SaveSettings => {
-                self.make_room();
+                self.close(false);
                 jobs::save_settings(&self.link, Backup { config: self.st.cfg.clone(), todos: self.st.todos.clone(), events: self.st.own.clone() });
             }
             Act::RestoreSettings => {
-                self.make_room();
+                self.close(false);
                 jobs::restore_settings(&self.link);
             }
             Act::TakeColour(p) => {
-                self.make_room();
+                self.close(false);
                 self.picking = Some(p);
                 crate::pick::colour(&self.link);
             }
             Act::ColorPicker => {
-                self.make_room();
+                self.close(false);
                 self.picking = None;
                 crate::pick::colour(&self.link);
             }
@@ -674,19 +674,17 @@ impl App {
         self.dirty |= topic::VIEW;
         let Some((c, x, y, taken)) = p else {
             self.picking = None;
-            return self.settings_back();
+            return;
         };
         let hex = c.hex();
         if !taken {
             self.cursor_tip(hex, x, y);
         } else if let Some(p) = self.picking.take() {
             self.set(|c| *p.of(&mut c.look) = hex);
-            self.settings_back();
         } else {
             self.copy(&hex);
             self.keep(StashKind::Text(hex.clone()));
             self.say(tr("Copied"), &hex);
-            self.settings_back();
         }
     }
 

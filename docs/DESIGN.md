@@ -173,6 +173,10 @@ copies Explorer's updated rectangle back, so in-process, elevated, and third-par
 
 ## Hiding
 
+The settings are a window of their own (`Overlay::window`): an overlay as large as its sheet, with no bar and no shadow, last in the list of
+screens under the id `OWN`. Alt+Tab lists it, other windows can cover it, its empty parts move it. What opens from it opens on the screen
+below it (`App::at_place`).
+
 What a screen shows of the bar is one of four things (`Side` in `shell/overlay.rs`): all of it, only the pill, only a panel in the middle
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.

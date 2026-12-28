@@ -44,7 +44,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if h.media && st.track.is_some() {
         y += 116.0 + 10.0;
     }
-    if h.timer {
+    if h.timer || st.timer.is_some() {
         y += 52.0 + 10.0;
     }
     if tab(st).is_some() {
@@ -82,7 +82,8 @@ pub fn draw(ui: &mut Ui) {
         media(ui, a.cut_top(116.0));
         a.cut_top(10.0);
     }
-    if h.timer {
+    // One that runs can always be stopped here.
+    if h.timer || st.timer.is_some() {
         timer(ui, a.cut_top(52.0));
         a.cut_top(10.0);
     }

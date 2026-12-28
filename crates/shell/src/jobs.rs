@@ -71,7 +71,6 @@ pub enum Msg {
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
     /// A file was chosen, or not after all.
-    DialogDone,
     /// Where the settings were saved, or what went wrong.
     Saved(Result<String, String>),
     Restored(Result<Box<Backup>, String>),
@@ -542,7 +541,6 @@ pub fn save_settings(link: &Link, all: Backup) {
             let done = text.and_then(|t| smooth_core::store::write_atomic(std::path::Path::new(&p), t.as_bytes()).map_err(|e| e.to_string()));
             link.send(Msg::Saved(done.map(|_| p)));
         }
-        link.send(Msg::DialogDone);
     });
 }
 pub fn restore_settings(link: &Link) {
@@ -550,9 +548,8 @@ pub fn restore_settings(link: &Link) {
     thread("restore settings", move || {
         if let Some(p) = crate::pick::settings() {
             let ours = std::fs::read_to_string(&p).ok().and_then(|t| Backup::read(t.trim_start_matches('\u{feff}')));
-            link.send(Msg::Restored(ours.map(Box::new).ok_or_else(|| tr("This file holds no settings of Smooth").into())));
+            link.send(Msg::Restored(ours.map(Box::new).ok_or_else(|| tr("This file holds no settings of A").into())));
         }
-        link.send(Msg::DialogDone);
     });
 }
 
@@ -563,6 +560,5 @@ pub fn choose_icon(link: &Link, id: String) {
         if let Some(p) = crate::pick::file() {
             link.send(Msg::ChosenIcon(id, p));
         }
-        link.send(Msg::DialogDone);
     });
 }

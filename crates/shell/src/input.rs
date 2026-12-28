@@ -20,6 +20,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// What the held mouse button is doing. Screens are given by their input window.
 pub enum Grab {
+    /// The settings, and where on them the pointer holds them, in pixels.
+    Move(i32, i32),
     None,
     /// Pressed on a place; it counts when released on the same one.
     Press {
@@ -108,6 +110,9 @@ impl App {
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
+        if let Grab::Move(dx, dy) = self.grab {
+            return self.screens[n].slide(sx - dx, sy - dy);
+        }
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
@@ -176,7 +181,7 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
-            Grab::Window => {}
+            Grab::Window | Grab::Move(..) => {}
         }
     }
 
@@ -315,7 +320,7 @@ impl App {
             return;
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
-        let mon = self.screens[n].m.id;
+        let At { monitor: mon, from: r, .. } = self.at_place(n, slot, r, r.x, r.y);
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
             if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
                 if self.soft || self.shown.panel.is_none() {
@@ -361,6 +366,11 @@ impl App {
             } else {
                 self.set_field(self.home_field());
             }
+            if self.screens[n].own() && button == Button::Left {
+                // Its empty parts are what it is moved by.
+                win::capture(Some(h));
+                self.grab = Grab::Move(sx - self.screens[n].m.x, sy - self.screens[n].m.y);
+            }
             return;
         };
         let place = place.unwrap();
@@ -373,7 +383,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -440,7 +450,7 @@ impl App {
                 if hit != Some((slot, Some(place))) || spot.label != label {
                     return;
                 }
-                let at = At { monitor, slot, from, x, y };
+                let at = self.at_place(n, slot, from, x, y);
                 match button {
                     Button::Left => self.act(spot.act, at),
                     Button::Right => {
@@ -480,6 +490,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            Grab::Move(..) => self.moved_settings(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -511,8 +522,28 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Move(..) => self.moved_settings(),
             Grab::Text(..) => {}
         }
+    }
+    fn moved_settings(&mut self) {
+        let Some(n) = self.settings_window() else { return };
+        self.settings_at = Some((self.screens[n].m.x, self.screens[n].m.y));
+        // Screen readers must hear of the new place.
+        self.dirty |= topic::VIEW;
+        if util::monitors().len() > 1 {
+            // It may be in front of the wallpaper of another screen now.
+            self.after(Tick::Restyle, 0);
+        }
+    }
+    /// Where something is done. What opens from the settings opens on the screen they are on.
+    fn at_place(&self, n: usize, slot: Slot, from: Rect, x: f32, y: f32) -> At {
+        let s = &self.screens[n];
+        let under = util::monitor_at(s.m.x + (x * s.scale) as i32, s.m.y + (y * s.scale) as i32);
+        let Some(t) = self.screen(under).or(self.screens.first()).filter(|_| s.own()) else { return At { monitor: s.m.id, slot, from, x, y } };
+        let to = |x: f32, y: f32| t.desktop_point(s.m.x + (x * s.scale) as i32, s.m.y + (y * s.scale) as i32);
+        let ((x, y), (l, u), k) = (to(x, y), to(from.x, from.y), s.scale / t.scale);
+        At { monitor: t.m.id, slot, from: smooth_core::rect(l, u, from.w * k, from.h * k), x, y }
     }
 
     fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32) {
@@ -809,13 +840,19 @@ impl App {
             return;
         }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
-        if self.shown.panel.is_none() && self.shown.menu.is_none() {
+        let settings = self.settings_in_front().is_some();
+        if self.shown.panel.is_none() && self.shown.menu.is_none() && !settings {
             return;
         }
         let menu = self.shown.menu.is_some();
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
+            // Only their own button closes them.
+            VK_ESCAPE if settings => {
+                self.set_field(None);
+                return self.show_focus(None);
+            }
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -888,8 +925,16 @@ impl App {
         let r = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.island(Island::Pill)).unwrap_or_default();
         At { monitor, slot: Slot::Pop, from: r, x: r.cx(), y: r.y }
     }
+    /// The settings have the keyboard, and not a panel or a menu.
+    fn settings_in_front(&self) -> Option<usize> {
+        let n = self.settings_window().filter(|_| self.shown.settings.is_some() && self.shown.menu.is_none())?;
+        (self.shown.panel.is_none() || wins::foreground() == self.screens[n].input).then_some(n)
+    }
     /// The surface that has the keyboard.
     pub fn front(&self) -> Option<(usize, Slot)> {
+        if let Some(n) = self.settings_in_front() {
+            return Some((n, Slot::Sheet));
+        }
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
@@ -978,7 +1023,7 @@ impl App {
         // Shift+F10 opens the normal menu, never the Shift+right click action (End task).
         let act = if menu { s.alt } else { s.act };
         let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (r.x, r.bottom()) };
-        self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
+        self.act(act, self.at_place(n, slot, r, x, y));
     }
     /// Arrow keys on a slider change it.
     fn nudge(&mut self, by: f32) -> bool {
@@ -1237,7 +1282,7 @@ impl App {
         self.cancel(Tick::Unhover);
         if !self.run.hands_off {
             let front = wins::foreground();
-            if !self.screens.iter().any(|s| s.input == front) {
+            if !self.ours(front) {
                 self.before = front;
             }
             win::focus(h);
@@ -1291,7 +1336,7 @@ impl App {
                 self.dirty |= topic::EDIT;
                 self.edited(*f);
             }
-            _ => self.act(s.act, At { monitor: self.screens[n].m.id, slot, from: r, x: r.x, y: r.bottom() }),
+            _ => self.act(s.act, self.at_place(n, slot, r, r.x, r.bottom())),
         }
     }
 

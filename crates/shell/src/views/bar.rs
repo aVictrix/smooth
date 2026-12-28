@@ -261,6 +261,9 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
+/// The key of its picture among those of the apps.
+pub const SETTINGS: &str = "smooth:settings";
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -269,7 +272,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
-        Island::Settings => return f.add(H, |ui, r| ui.p.icon(g::SETTINGS, r, 18.0, c.text)),
+        Island::Settings => {
+            let own = st.cfg.bar.icons.get(SETTINGS).cloned();
+            // The glass cuts the picture to its own shape.
+            return f.add(H, |ui, r| match own.as_ref().and_then(|p| ui.st.icon(p)) {
+                Some(b) => ui.p.image(&b, r, 0.0, 1.0),
+                None => ui.p.icon(g::SETTINGS, r, 18.0, c.text),
+            });
+        }
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -657,7 +667,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
                 _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
                 Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
+                None if n.app == smooth_core::NAME => super::welcome::mark(ui, r.center(26.0, 26.0)),
                 None => ui.p.icon(g::BELL, r, 20.0, c.dim),
             });
             f.gap(13.0);

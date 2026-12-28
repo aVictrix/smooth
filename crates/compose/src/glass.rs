@@ -41,6 +41,8 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    /// Where the wallpaper lies, seen from the overlay; without it they start at the same point and are of one size.
+    pub ground: Option<Rect>,
 }
 
 impl GlassStyle {
@@ -55,7 +57,7 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, ground: None })
     }
 }
 
@@ -234,8 +236,10 @@ impl Glass {
         if let Backdrop::Wallpaper(_) = s.backdrop {
             self.backdrop.StopAnimation(h!("Offset"))?;
             self.backdrop.StopAnimation(h!("Size"))?;
-            self.backdrop.SetOffset(Vector3::default())?;
-            self.backdrop.SetSize(self.rim.Size()?)?;
+            let whole = self.rim.Size()?;
+            let g = s.ground.unwrap_or(rect(0.0, 0.0, whole.X, whole.Y));
+            self.backdrop.SetOffset(Vector3 { X: g.x, Y: g.y, Z: 0.0 })?;
+            self.backdrop.SetSize(Vector2 { X: g.w, Y: g.h })?;
         } else {
             self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
@@ -258,6 +262,11 @@ impl Glass {
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+
+    /// The overlay has moved, the wallpaper has not.
+    pub fn ground(&self, x: f32, y: f32) -> Result<()> {
+        self.backdrop.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {

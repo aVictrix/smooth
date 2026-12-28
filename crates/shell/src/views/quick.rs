@@ -2,6 +2,7 @@
 use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::config::{Theme, Tile};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::power::Mode;
@@ -55,8 +56,9 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + tiles_height(st) + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
+        Quick::Tiles => PAD * 2.0 + 48.0 + edit_height(st),
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
@@ -69,6 +71,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
     let a = ui.p.area().inset(PAD, PAD);
     match q {
         Quick::Main => main(ui, a),
+        Quick::Tiles => edit(ui, a),
         Quick::Tray => {
             let mut a = a;
             head(ui, &mut a, tr("Show on the bar"), None);
@@ -146,7 +149,11 @@ pub fn mode_name(m: Mode) -> &'static str {
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let n = &st.net;
-    let row = a.cut_top(62.0).columns(2, 8.0);
+    let mut row = a.cut_top(62.0).columns(2, 8.0);
+    if n.bluetooth.is_none() {
+        // No Bluetooth in this PC, so the network has the row to itself.
+        row[0].w = row[1].right() - row[0].x;
+    }
     let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };
     match n.wifi {
         Some(on) if n.wireless || n.name.is_empty() => {
@@ -165,12 +172,13 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
     let bt = n.bluetooth.unwrap_or(false);
     let sub = match n.devices.iter().find(|d| d.connected) {
-        _ if n.bluetooth.is_none() => tr("Not available"),
         _ if !bt => tr("Off"),
         Some(d) => &d.name,
         None => tr("On"),
     };
-    wide(ui, row[1], g::BLUETOOTH, "Bluetooth", sub, bt, Act::Bluetooth(!bt), n.bluetooth.map(|_| Act::Open(What::Quick(Quick::Bluetooth))));
+    if n.bluetooth.is_some() {
+        wide(ui, row[1], g::BLUETOOTH, "Bluetooth", sub, bt, Act::Bluetooth(!bt), Some(Act::Open(What::Quick(Quick::Bluetooth))));
+    }
     a.cut_top(8.0);
     let row = a.cut_top(62.0).columns(2, 8.0);
     let out = st.sound.devices.iter().find(|d| d.id == st.sound.device);
@@ -204,7 +212,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     toggle.tip = Some(label.into());
 
     // Use the tile area so the volume control and the tray stay under the pointer.
-    let mut tiles = a.cut_top(152.0);
+    let mut tiles = a.cut_top(tiles_height(st));
     if st.mixer {
         ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         tiles.cut_bottom(12.0);
@@ -242,30 +250,98 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
 }
 
-fn shortcuts(ui: &mut Ui, mut a: Rect) {
-    let (st, c) = (ui.st, ui.c);
+/// What a small button shows and does.
+fn tile(st: &State, dark: bool, t: Tile) -> (char, &'static str, Option<bool>, Act) {
     let focus = st.timer.as_ref().is_some_and(|t| t.focus);
-    let tiles: [(char, &str, Option<bool>, Act); 8] = [
-        (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
-        (g::FOCUS, tr("Focus"), Some(focus), if focus { Act::TimerStop } else { Act::Focus }),
-        (g::BRUSH, if c.dark { tr("Dark") } else { tr("Light") }, Some(c.dark), {
-            let dark = c.dark;
-            Act::Set(Rc::new(move |c| c.look.theme = if dark { smooth_core::config::Theme::Light } else { smooth_core::config::Theme::Dark }))
-        }),
-        (g::PICTURE, tr("Screenshot"), None, Act::Url("ms-screenclip:".into())),
-        (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
-        (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
-        (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
-        (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
-    ];
-    let mut it = tiles.into_iter();
-    for _ in 0..2 {
-        for r in a.cut_top(66.0).columns(4, 8.0) {
-            if let Some((gl, l, on, act)) = it.next() {
-                small(ui, r, gl, l, on, act);
+    let page = |p: &str| Act::Url(p.into());
+    match t {
+        Tile::Quiet => (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
+        Tile::Focus => (g::FOCUS, tr("Focus"), Some(focus), if focus { Act::TimerStop } else { Act::Focus }),
+        Tile::Dark => (g::BRUSH, if dark { tr("Dark") } else { tr("Light") }, Some(dark), Act::Set(Rc::new(move |c| c.look.theme = if dark { Theme::Light } else { Theme::Dark }))),
+        Tile::Screenshot => (g::PICTURE, tr("Screenshot"), None, page("ms-screenclip:")),
+        Tile::Picker => (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
+        Tile::NightLight => (g::NIGHT, tr("Night light"), None, page("ms-settings:nightlight")),
+        Tile::Cast => (g::CAST, tr("Cast"), None, page("ms-settings-connectabledevices:devicediscovery")),
+        Tile::Accessibility => (g::ACCESS, tr("Accessibility"), None, page("ms-settings:easeofaccess")),
+        Tile::Clipboard => (g::STASH, tr("Clipboard"), None, Act::Open(What::Clips)),
+        Tile::ShowDesktop => (g::SCREEN, tr("Show desktop"), None, Act::ShowDesktop),
+        Tile::Lock => (g::LOCK, tr("Lock"), None, Act::Session(Session::Lock)),
+        Tile::Sleep => (g::MOON, tr("Sleep"), None, Act::Session(Session::Sleep)),
+    }
+}
+/// How many next to each other, so that the last row is not nearly empty.
+fn columns(n: usize) -> usize {
+    match n {
+        0..=3 | 5 | 6 | 9 => 3,
+        _ => 4,
+    }
+}
+fn grid(n: usize) -> f32 {
+    n.div_ceil(columns(n)) as f32 * 74.0
+}
+/// The small buttons, and the one to change which there are. The mixer takes their place.
+fn tiles_height(st: &State) -> f32 {
+    let h = grid(st.cfg.quick.tiles.len() + 1) + 4.0;
+    if st.mixer {
+        h.max(152.0)
+    } else {
+        h
+    }
+}
+fn shortcuts(ui: &mut Ui, mut a: Rect) {
+    let (st, dark) = (ui.st, ui.c.dark);
+    let mut all: Vec<_> = st.cfg.quick.tiles.iter().map(|t| tile(st, dark, *t)).collect();
+    all.push((g::EDIT, tr("Edit"), None, Act::Open(What::Quick(Quick::Tiles))));
+    let cols = columns(all.len());
+    let mut it = all.into_iter().peekable();
+    while it.peek().is_some() {
+        for (r, (gl, l, on, act)) in a.cut_top(74.0).columns(cols, 8.0).into_iter().zip(it.by_ref().take(cols)) {
+            small(ui, rect(r.x, r.y, r.w, 66.0), gl, l, on, act);
+        }
+    }
+}
+
+#[test]
+fn every_small_button_has_a_place() {
+    for n in 1..=Tile::ALL.len() + 1 {
+        let (rows, last) = (grid(n) / 74.0, (n - 1) % columns(n) + 1);
+        assert!(rows <= 4.0 && (n < 3 || last > 1 || n % 4 == 1), "{n}");
+    }
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+    let mut st = State::new(Default::default(), look);
+    assert_eq!(st.cfg.quick.tiles.len() + spare(&st).len(), Tile::ALL.len());
+    st.cfg.quick.tiles.clear();
+    assert_eq!(spare(&st), Tile::ALL);
+    assert_eq!(tiles_height(&st), 78.0);
+}
+
+/// The buttons that are there, and those that could be.
+fn spare(st: &State) -> Vec<Tile> {
+    Tile::ALL.iter().copied().filter(|t| !st.cfg.quick.tiles.contains(t)).collect()
+}
+fn edit_height(st: &State) -> f32 {
+    [st.cfg.quick.tiles.len(), spare(st).len()].into_iter().filter(|n| *n > 0).map(|n| 26.0 + n.div_ceil(4) as f32 * 74.0 + 4.0).sum()
+}
+fn edit(ui: &mut Ui, mut a: Rect) {
+    head(ui, &mut a, tr("Edit"), None);
+    let (st, c) = (ui.st, ui.c);
+    for (list, there, title) in [(st.cfg.quick.tiles.clone(), true, tr("Press one to remove it")), (spare(st), false, tr("Press one to add it"))] {
+        if list.is_empty() {
+            continue;
+        }
+        ui.text(title, a.cut_top(26.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        for row in list.chunks(4) {
+            for (t, r) in row.iter().copied().zip(a.cut_top(74.0).columns(4, 8.0)) {
+                let (gl, label, ..) = tile(st, c.dark, t);
+                let r = rect(r.x, r.y, r.w, 66.0);
+                let act = Act::Set(Rc::new(move |c| if there { c.quick.tiles.retain(|x| *x != t) } else { c.quick.tiles.push(t) }));
+                small(ui, r, gl, label, Some(there), act);
+                // In words it is on or off; to the eye a cross or a plus says what pressing does.
+                let b = rect(r.right() - 20.0, r.y + 4.0, 16.0, 16.0);
+                ui.p.icon(if there { g::CLOSE } else { g::ADD }, b, 9.0, if there { c.on_accent } else { c.dim });
             }
         }
-        a.cut_top(8.0);
+        a.cut_top(4.0);
     }
 }
 

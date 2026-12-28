@@ -62,7 +62,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     }
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
+    matches!(w, What::Welcome(_) | What::Switcher)
 }
 
 /// How much of the bar a screen shows.
@@ -110,8 +110,8 @@ impl Side {
 #[derive(Default, Clone)]
 pub struct Shown {
     pub panel: Option<Panel>,
-    /// The settings, while another panel has their place. Only their own button closes them.
-    pub settings: Option<Panel>,
+    /// The page of the settings, which have a window of their own.
+    pub settings: Option<Page>,
     pub menu: Option<Panel>,
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
@@ -129,6 +129,9 @@ pub enum Slot {
     Pop,
     Bar(Island),
 }
+
+/// Stands for the screen a window of its own would be on.
+pub const OWN: isize = -1;
 
 pub struct Overlay {
     pub m: Monitor,
@@ -187,6 +190,20 @@ impl Overlay {
             win::destroy(show);
         })
     }
+    /// The settings: a window of their own with nothing else in it, as if it were a small screen without a bar.
+    pub fn window(gfx: &Rc<Gfx>, st: &State, m: &Monitor) -> Result<Overlay> {
+        let w = win::own(m.x, m.y, m.w, m.h)?;
+        let mut o = Self::inside(gfx, st, m, w, w).inspect_err(|_| win::destroy(w))?;
+        o.side = Side::Gone;
+        Ok(o)
+    }
+    pub fn own(&self) -> bool {
+        self.m.id == OWN
+    }
+    /// The window is no longer needed: what was in it has faded.
+    pub fn empty(&self) -> bool {
+        self.own() && self.sheet.is_none() && self.leaving.is_empty()
+    }
     fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
         let scale = m.scale * st.cfg.general.size.factor();
         let c = &gfx.compositor;
@@ -212,7 +229,7 @@ impl Overlay {
             bars,
             panels,
             touch,
-            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
+            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st, m))?,
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
@@ -243,8 +260,11 @@ impl Overlay {
         win::visible(input, true);
         Ok(o)
     }
-    fn shadow(st: &State) -> f32 {
-        if st.pal.dark {
+    fn shadow(st: &State, m: &Monitor) -> f32 {
+        if m.id == OWN {
+            // It ends where its window does.
+            0.0
+        } else if st.pal.dark {
             1.0
         } else {
             0.55
@@ -260,7 +280,7 @@ impl Overlay {
     }
 
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
-    pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
+    pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>, ground: Option<Rect>) -> Result<()> {
         let backdrop = match wall {
             _ if solid => Backdrop::Solid,
             Some(b) => {
@@ -273,7 +293,9 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
-        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st, &self.m))?;
+        // Other glass moves along by itself.
+        self.style.ground = ground.filter(|_| matches!(self.style.backdrop, Backdrop::Wallpaper(_)));
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
@@ -317,8 +339,47 @@ impl Overlay {
         self.strip_at = None;
     }
 
+    /// Take the window somewhere else.
+    pub fn slide(&mut self, x: i32, y: i32) {
+        let (dx, dy) = ((self.m.x - x) as f32, (self.m.y - y) as f32);
+        (self.m.x, self.m.y) = (x, y);
+        win::place(self.input, x, y, self.m.w, self.m.h);
+        if let Some(g) = self.style.ground.as_mut() {
+            (g.x, g.y) = (g.x + dx, g.y + dy);
+            if let Some(s) = &self.sheet {
+                let _ = s.glass.ground(g.x, g.y);
+            }
+        }
+    }
+    fn refresh_window(&mut self, st: &State, motion: Motion, page: Option<Page>, dirty: u32) -> Result<()> {
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let (size, r) = ((self.m.w as f32, self.m.h as f32), rect(0.0, 0.0, self.ctx.w, self.ctx.h));
+        match (self.sheet.as_mut(), page.map(What::Settings)) {
+            (Some(s), Some(w)) => s.update(&cx, &w, r, dirty, None)?,
+            (None, Some(w)) => {
+                let s = Surface::new(&cx, &self.style, size, &w, r, (0.5, 0.5))?;
+                self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                s.glass.pop_in((size.0 / 2.0, size.1 / 2.0), motion.popover())?;
+                // A little more than the glass, or its corners would be cut with a hard edge.
+                let round = self.gfx.shared.corner(views::radius(&w, r.h), r.w, r.h) * self.scale - 4.0;
+                win::region(self.input, (0, 0), &[(0, 0, self.m.w, self.m.h, round.max(0.0) as i32)]);
+                self.sheet = Some(s);
+            }
+            (Some(_), None) => {
+                let s = self.sheet.take().unwrap();
+                s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                self.leaving.push((s, None));
+            }
+            (None, None) => {}
+        }
+        Ok(())
+    }
+
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
+        if self.own() {
+            return self.refresh_window(st, motion, shown.settings, dirty);
+        }
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
@@ -924,6 +985,9 @@ impl Overlay {
         next
     }
     pub fn raise(&self) {
+        if self.own() {
+            return;
+        }
         if self.side != Side::Gone {
             win::raise(self.show);
             win::raise(self.input);
@@ -940,7 +1004,9 @@ impl Drop for Overlay {
         crate::uia::forget(self.input);
         crate::drop::refuse(self.input);
         win::destroy(self.input);
-        win::destroy(self.show);
+        if !self.own() {
+            win::destroy(self.show);
+        }
     }
 }
 
