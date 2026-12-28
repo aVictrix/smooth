@@ -160,7 +160,7 @@ pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
-    pub caret: Option<Rect>,
+    pub caret: Option<(Rect, Color)>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
@@ -286,7 +286,23 @@ impl<'a, 'p> Ui<'a, 'p> {
         if let Some(gl) = glyph {
             self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
         }
-        let s = self.spot(r, label, q, Act::Slide(slide));
+        self.slides(r, v, label, slide);
+    }
+    /// A slider whose track shows the colours it leads to, from one end to the other.
+    pub fn shades(&mut self, r: Rect, value: f32, track: &[Color], now: Color, label: &str, slide: Slide) {
+        let (v, q) = (value.clamp(0.0, 1.0), r.h / 2.0);
+        // The knob stops short of the ends, and so do the colours.
+        let at = |t: f32| q + (r.w - r.h) * t;
+        let stops: Vec<_> = track.iter().enumerate().map(|(i, c)| (at(i as f32 / (track.len() - 1) as f32) / r.w, *c)).collect();
+        self.p.fill_gradient(r, q, &stops, true);
+        let x = r.x + at(v);
+        for (less, c) in [(1.0, Color::BLACK.alpha(0.45)), (2.5, Color::WHITE), (5.0, now)] {
+            self.p.circle(x, r.cy(), q - less, c);
+        }
+        self.slides(r, v, label, slide);
+    }
+    fn slides(&mut self, r: Rect, v: f32, label: &str, slide: Slide) {
+        let s = self.spot(r, label, r.h / 2.0, Act::Slide(slide));
         s.role = Role::Slider;
         s.glow = None;
         s.value = v;
@@ -305,7 +321,11 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
-        self.p.fill(r, (r.h / 2.0).min(14.0), if on { self.c.raised } else { self.c.well });
+        let (around, search) = (self.c, matches!(f, Field::Search | Field::Clips));
+        if search {
+            self.c = around.searching();
+        }
+        self.p.fill(r, (r.h / 2.0).min(14.0), self.c.search.filter(|_| search).unwrap_or(if on { self.c.raised } else { self.c.well }));
         let mut a = r.inset(14.0, 0.0);
         if let Some(gl) = glyph {
             self.p.icon(gl, a.cut_left(18.0), 15.0, self.c.dim);
@@ -315,6 +335,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.role = Role::Field;
         s.glow = None;
         self.edit(a, f, placeholder, size);
+        self.c = around;
     }
     /// The text of a field, its selection, inline IME composition and caret.
     pub fn edit(&mut self, a: Rect, f: Field, placeholder: &str, size: f32) {
@@ -355,7 +376,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
         self.p.unclip();
         if on {
-            self.out.caret = Some(rect(a.x + caret - shift, a.cy() - size * 0.7, 1.6, size * 1.4));
+            self.out.caret = Some((rect(a.x + caret - shift, a.cy() - size * 0.7, 1.6, size * 1.4), self.c.caret()));
         }
     }
     /// Draw an app or file picture, or its first letter until it arrives.

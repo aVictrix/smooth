@@ -8,7 +8,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
+use smooth_core::config::{Bar, Island, Look};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
@@ -95,7 +95,7 @@ impl App {
         }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
         self.screens[n].touched(&self.st, self.motion, x);
-        self.after(Tick::Reveal, 30);
+        self.after(Tick::Reveal, 0);
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
@@ -549,7 +549,19 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
-            Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Colour(part) => {
+                let Some(m) = &mut self.st.mixing else { return };
+                match part {
+                    Part::Hue => m.h = v * 360.0,
+                    Part::Saturation => m.s = v,
+                    Part::Lightness => m.l = v,
+                }
+                let (paint, hex) = (m.paint, m.color().hex());
+                // The hue of a grey moves without changing the colour.
+                self.dirty |= topic::VIEW;
+                self.set(|c| *paint.of(&mut c.look) = hex);
+            }
+            Slide::Tint => self.set(|c| c.look.tint = Look::TINT_MAX - (Look::TINT_MAX - Look::TINT_MIN) * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -779,6 +791,11 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Colour(p) => {
+                if let Some(c) = smooth_core::color::Color::parse(self.st.draft(f)) {
+                    self.set(|s| *p.of(&mut s.look) = c.hex());
+                }
+            }
             _ => {}
         }
     }

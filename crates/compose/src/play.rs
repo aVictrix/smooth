@@ -202,7 +202,7 @@ pub fn bloom(gfx: &Gfx, r: Rect, radius: f32, at: (f32, f32), col: Color, time: 
     spot.SetSize(Vector2 { X: r.w, Y: r.h })?;
     let geo = c.CreateRoundedRectangleGeometry()?;
     geo.SetSize(Vector2 { X: r.w, Y: r.h })?;
-    let q = radius.min(r.w / 2.0).min(r.h / 2.0);
+    let q = gfx.shared.corner(radius, r.w, r.h);
     geo.SetCornerRadius(Vector2 { X: q, Y: q })?;
     spot.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
     let (x, y) = (at.0 - r.x, at.1 - r.y);

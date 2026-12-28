@@ -1,5 +1,5 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
-use crate::color::Color;
+use crate::color::{Color, Palette};
 use crate::feeds::Town;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -51,6 +51,19 @@ choice!(
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
+choice!(
+    /// The room between the islands, and from them to the edge of the screen.
+    Spacing { Normal, Tight, Wide }
+);
+impl Spacing {
+    pub fn gap(self) -> f32 {
+        match self {
+            Spacing::Tight => 3.0,
+            Spacing::Normal => 8.0,
+            Spacing::Wide => 14.0,
+        }
+    }
+}
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
@@ -105,6 +118,7 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    Settings,
 }
 
 impl Island {
@@ -122,6 +136,7 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::ShowDesktop,
+        Island::Settings,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -169,22 +184,45 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
-    /// 0.3 (clear) – 0.95 (nearly solid).
+    /// 0.1 (clear) – 0.95 (nearly solid).
     pub tint: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
+    /// `#rrggbb`; empty follows the accent and the theme.
+    pub background: String,
+    pub text: String,
+    /// The box one searches in.
+    pub search: String,
+    pub search_text: String,
+    /// The blinking line in fields; empty follows the accent.
+    pub caret: String,
+    /// The colours that made way for others, as `Colours`; an older file has fewer.
+    pub mine: Vec<String>,
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+    /// Colours kept under a name.
+    pub profiles: Vec<Profile>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub name: String,
+    /// As `Colours`; an older file has fewer.
+    pub colours: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    pub spacing: Spacing,
     pub order: Vec<Island>,
+    /// The button for the settings was put on the bar of an older file, once. Whoever takes it off keeps it off.
+    #[serde(default)]
+    pub settings_offered: bool,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -327,11 +365,106 @@ impl Default for Look {
             glass: Glass::Live,
             tint: 0.62,
             accent: String::new(),
+            background: String::new(),
+            text: String::new(),
+            search: String::new(),
+            search_text: String::new(),
+            caret: String::new(),
+            mine: vec![],
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
+            profiles: vec![],
+        }
+    }
+}
+/// Accent, background, text, search box, the text in it and the caret, the way `Look` keeps them.
+pub type Colours = [String; 6];
+/// Colour schemes many know from their editors. Names of their own, so nothing to translate. The caret takes the accent.
+pub const SCHEMES: [(&str, [&str; 6]); 6] = [
+    ("Nord", ["#88c0d0", "#2e3440", "#eceff4", "#434c5e", "#eceff4", ""]),
+    ("Dracula", ["#bd93f9", "#282a36", "#f8f8f2", "#44475a", "#f8f8f2", ""]),
+    ("Gruvbox", ["#fe8019", "#282828", "#ebdbb2", "#3c3836", "#fbf1c7", ""]),
+    ("Catppuccin", ["#cba6f7", "#1e1e2e", "#cdd6f4", "#313244", "#cdd6f4", ""]),
+    ("Rosé Pine", ["#ebbcba", "#191724", "#e0def4", "#26233a", "#e0def4", ""]),
+    ("Solarized", ["#268bd2", "#fdf6e3", "#073642", "#eee8d5", "#073642", ""]),
+];
+/// Whether these are colours, filled up with those that came with a later version.
+fn repair_colours(v: &mut Vec<String>) -> bool {
+    let good = !v.is_empty() && v.iter().enumerate().all(|(i, c)| c.is_empty() || Color::parse(c).is_some() || i == 0 && c == "windows");
+    v.resize(Colours::default().len(), String::new());
+    good
+}
+impl Look {
+    pub const TINT_MIN: f32 = 0.1;
+    pub const TINT_MAX: f32 = 0.95;
+    pub fn colours(&self) -> Colours {
+        [&self.accent, &self.background, &self.text, &self.search, &self.search_text, &self.caret].map(String::clone)
+    }
+    /// The set somebody put together: the one that made way, or else the one in use.
+    pub fn own_colours(&self) -> Option<Colours> {
+        self.mine.clone().try_into().ok().or_else(|| Some(self.colours()).filter(|c| self.is_own(c)))
+    }
+    /// Whether somebody put them together and they are not kept under a name yet.
+    fn is_own(&self, c: &Colours) -> bool {
+        c.iter().any(|c| !c.is_empty()) && !SCHEMES.iter().any(|s| *c == s.1) && !self.profiles.iter().any(|p| p.colours == *c)
+    }
+    pub fn unsaved(&self) -> bool {
+        self.is_own(&self.colours())
+    }
+    /// What the next profile is called, unless somebody writes a name.
+    pub fn free_name(&self, word: &str) -> String {
+        (1..).map(|n| format!("{word} {n}")).find(|n| !self.profiles.iter().any(|p| p.name == *n)).unwrap_or_default()
+    }
+    /// Keep the colours in use under a name. One that has it already gets these.
+    pub fn save_as(&mut self, name: &str) {
+        let colours = self.colours().to_vec();
+        if self.mine == colours {
+            self.mine.clear();
+        }
+        match self.profiles.iter_mut().find(|p| p.name == name) {
+            Some(p) => p.colours = colours,
+            None => self.profiles.push(Profile { name: name.into(), colours }),
+        }
+    }
+    /// Change all colours at once. Ones that somebody put together are kept for the way back.
+    pub fn wear(&mut self, new: Colours) {
+        let now = self.colours();
+        if now != new && self.is_own(&now) {
+            self.mine = now.to_vec();
+        }
+        [self.accent, self.background, self.text, self.search, self.search_text, self.caret] = new;
+    }
+    /// These colours, with those that are lost in `p` made just clear enough.
+    pub fn readable(&self, p: &Palette) -> Colours {
+        let mut c = self.colours();
+        let mut clear = |i: usize, now: Color, back: Color, least: f32| {
+            let fits = now.contrast(back) >= least;
+            let new = if fits { now } else { now.clear_on(back, least) };
+            if !fits {
+                c[i] = new.hex();
+            }
+            new
+        };
+        let accent = clear(0, p.accent, p.solid, 3.0);
+        let text = clear(2, p.text, p.solid, 4.5);
+        // What the search box takes over from them has changed too.
+        let p = p.own(Some(accent), None, Some(text));
+        clear(4, p.searching().text, p.search_box(), 4.5);
+        clear(5, p.searching().caret(), p.search_box(), 2.0);
+        c
+    }
+    /// A background of one's own decides: white cards would be lost on a white one.
+    pub fn dark(&self, system: bool) -> bool {
+        if let Some(c) = Color::parse(&self.background) {
+            return c.ink() == Color::WHITE;
+        }
+        match self.theme {
+            Theme::Dark => true,
+            Theme::Light => false,
+            Theme::Auto => system,
         }
     }
 }
@@ -340,7 +473,9 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            spacing: Spacing::Normal,
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai, Settings],
+            settings_offered: true,
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -448,6 +583,11 @@ impl Config {
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
         }
+        if !std::mem::replace(&mut self.bar.settings_offered, true) {
+            // The button for the desktop has the corner to itself.
+            let at = self.bar.order.len() - usize::from(self.bar.order.last() == Some(&Island::ShowDesktop));
+            self.bar.order.insert(at, Island::Settings);
+        }
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
@@ -455,10 +595,19 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
-        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(Look::TINT_MIN, Look::TINT_MAX) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
+        }
+        if !repair_colours(&mut self.look.mine) {
+            self.look.mine.clear();
+        }
+        self.look.profiles.retain_mut(|p| repair_colours(&mut p.colours) && !p.name.trim().is_empty());
+        for c in [&mut self.look.background, &mut self.look.text, &mut self.look.search, &mut self.look.search_text, &mut self.look.caret] {
+            if Color::parse(c).is_none() {
+                c.clear();
+            }
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
@@ -557,5 +706,103 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn own_colours_survive_and_wrong_ones_do_not() {
+        let c = Config::parse("[look]\naccent = \"#010203\"\nbackground = \"#ffffff\"\ntext = \"red\"");
+        assert_eq!((c.look.accent.as_str(), c.look.background.as_str(), c.look.text.as_str()), ("#010203", "#ffffff", ""));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn ready_made_colours_do_not_lose_ones_own() {
+        let set = |i: usize| SCHEMES[i].1.map(String::from);
+        let mut l = Look::default();
+        l.wear(set(0));
+        assert_eq!((l.colours(), l.mine.clone()), (set(0), vec![]), "nothing of one's own to keep");
+        l.accent = "#010203".into();
+        let own = l.colours();
+        assert_eq!(l.own_colours(), Some(own.clone()));
+        l.wear(set(1));
+        l.wear(set(2));
+        l.wear(Default::default());
+        assert_eq!(l.mine, own);
+        let c = Config { look: l.clone(), ..Config::default() };
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        l.wear(own.clone());
+        assert_eq!(l.colours(), own);
+        assert_eq!(Config::parse("[look]\nmine = [\"red\", \"\", \"\", \"\", \"\"]").look.mine, [""; 0]);
+        // Kept by a version that had no colour for the caret.
+        let old = Config::parse("[look]\nmine = [\"#ab0b0e\", \"#000000\", \"#dbf2f6\", \"\", \"\"]").look;
+        assert_eq!(old.own_colours(), Some(["#ab0b0e", "#000000", "#dbf2f6", "", "", ""].map(String::from)));
+    }
+    #[test]
+    fn an_older_bar_gets_the_button_for_the_settings_once() {
+        let c = Config::parse("[bar]\norder = [\"apps\", \"pill\", \"status\", \"show-desktop\"]");
+        assert_eq!(c.bar.order, [Island::Apps, Island::Pill, Island::Status, Island::Settings, Island::ShowDesktop]);
+        let mut c = c;
+        c.bar.order.retain(|i| *i != Island::Settings);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn colours_can_be_kept_under_names() {
+        let mut l = Look { accent: "#010203".into(), ..Look::default() };
+        let first = l.colours();
+        assert!(l.unsaved());
+        l.save_as(&l.free_name("Colours"));
+        assert!(!l.unsaved() && l.own_colours().is_none());
+        // Saved ones need no other place on the way to the next.
+        l.wear(SCHEMES[0].1.map(String::from));
+        assert!(l.mine.is_empty() && !l.unsaved());
+        l.accent = "#040506".into();
+        assert_eq!(l.free_name("Colours"), "Colours 2");
+        l.wear(first.clone());
+        let second = l.mine.clone();
+        l.wear(second.clone().try_into().unwrap());
+        l.save_as("Night");
+        assert!(l.mine.is_empty());
+        assert_eq!(l.profiles.iter().map(|p| (p.name.as_str(), &p.colours)).collect::<Vec<_>>(), [("Colours 1", &first.to_vec()), ("Night", &second)]);
+        l.caret = "#ffffff".into();
+        l.save_as("Night");
+        assert_eq!((l.profiles.len(), &l.profiles[1].colours), (2, &l.colours().to_vec()));
+        let c = Config { look: l, ..Config::default() };
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        let c = Config::parse("[bar]\nspacing = \"tight\"\n[[look.profiles]]\nname = \"a\"\ncolours = [\"#010203\"]\n[[look.profiles]]\nname = \" \"\ncolours = [\"#010203\"]\n[[look.profiles]]\nname = \"b\"\ncolours = [\"red\"]");
+        assert_eq!((c.look.profiles.len(), c.look.profiles[0].colours.len(), c.bar.spacing), (1, 6, Spacing::Tight));
+    }
+    #[test]
+    fn ready_made_colours_can_be_read() {
+        for (name, set) in SCHEMES {
+            let [a, b, t, s, st] = [0, 1, 2, 3, 4].map(|i| Color::parse(set[i]).unwrap());
+            let mut p = Palette::new(b.ink() == Color::WHITE, a, 0.7).own(Some(a), Some(b), Some(t));
+            (p.search, p.search_text) = (Some(s), Some(st));
+            assert!(!p.hard_to_read() && !p.search_hard_to_read(), "{name}");
+        }
+    }
+    #[test]
+    fn any_colours_can_be_made_readable() {
+        let show = |l: &Look| {
+            let c = |s: &str| Color::parse(s);
+            let mut p = Palette::new(l.dark(true), c("#fb923c").unwrap(), 0.7).own(c(&l.accent), c(&l.background), c(&l.text));
+            (p.search, p.search_text, p.caret) = (c(&l.search), c(&l.search_text), c(&l.caret));
+            p
+        };
+        let some = ["", "#000000", "#ffffff", "#787878", "#ab0b0e", "#0d0d0d", "#ffff00"];
+        for n in 0..some.len().pow(5) {
+            let at = |i: u32| some[n / some.len().pow(i) % some.len()].to_string();
+            let mut l = Look { accent: at(0), background: at(1), text: at(2), search: at(3), search_text: at(4), caret: at(0), ..Look::default() };
+            let (p, was) = (show(&l), l.colours());
+            let new = l.readable(&p);
+            assert_eq!((&new[1], &new[3]), (&was[1], &was[3]), "what lies behind stays");
+            assert!(p.hard_to_read() || p.search_hard_to_read() || new == was, "{was:?}");
+            l.wear(new.clone());
+            assert!(!show(&l).hard_to_read() && !show(&l).search_hard_to_read(), "{was:?} {new:?}");
+        }
+    }
+    #[test]
+    fn light_or_dark_follows_an_own_background() {
+        let on = |b: &str, theme| Look { background: b.into(), theme, ..Look::default() }.dark(true);
+        assert!(!on("#ffffff", Theme::Dark));
+        assert!(on("#101014", Theme::Light));
+        assert!(on("", Theme::Auto) && on("", Theme::Dark) && !on("", Theme::Light));
     }
 }

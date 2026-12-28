@@ -2,7 +2,7 @@
 //! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{fade, go, put, span, ui_color};
-use crate::painter::TextStyle;
+use crate::painter::{Shared, TextStyle};
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
@@ -42,6 +42,7 @@ pub struct Frame {
     geo: CompositionRoundedRectangleGeometry,
     shape: CompositionSpriteShape,
     line: f32,
+    shared: Rc<Shared>,
     at: Cell<Option<Rect>>,
 }
 
@@ -58,7 +59,7 @@ impl Frame {
             shape.SetStrokeThickness(line)?;
         }
         visual.Shapes()?.Append(&shape)?;
-        let f = Frame { visual, geo, shape, line, at: Cell::new(None) };
+        let f = Frame { visual, geo, shape, line, shared: gfx.shared.clone(), at: Cell::new(None) };
         f.color(gfx, col)?;
         Ok(f)
     }
@@ -81,7 +82,7 @@ impl Frame {
         }
         let i = self.line / 2.0;
         let a = r.inset(i, i);
-        let q = (radius - i).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
+        let q = (self.shared.corner(radius, r.w, r.h) - i).max(0.0);
         self.geo.SetCornerRadius(v2(q, q))?;
         match on.filter(|_| was.is_some()) {
             Some(k) => self.shape_to(a, k)?,
@@ -251,15 +252,18 @@ pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32
 /// The blinking line in a text field.
 pub struct Caret {
     pub visual: SpriteVisual,
+    brush: CompositionColorBrush,
 }
 impl Caret {
     pub fn new(gfx: &Gfx, col: Color) -> Result<Caret> {
         let visual = gfx.compositor.CreateSpriteVisual()?;
-        visual.SetBrush(&gfx.compositor.CreateColorBrushWithColor(ui_color(col))?)?;
-        Ok(Caret { visual })
+        let brush = gfx.compositor.CreateColorBrushWithColor(ui_color(col))?;
+        visual.SetBrush(&brush)?;
+        Ok(Caret { visual, brush })
     }
     /// Every move starts the blink over, so it is always visible while typing.
-    pub fn place(&self, r: Rect) -> Result<()> {
+    pub fn place(&self, r: Rect, col: Color) -> Result<()> {
+        self.brush.SetColor(ui_color(col))?;
         self.visual.SetOffset(v3(r.x.round(), r.y.round()))?;
         self.visual.SetSize(v2(r.w.max(1.0).round(), r.h.round()))?;
         let c = self.visual.Compositor()?;

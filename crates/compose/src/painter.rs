@@ -37,6 +37,9 @@ pub struct TextStyle {
 type Key = (u32, u16, Align, bool, bool);
 
 /// Fonts; the same for every device.
+/// Everything is this much rounder than it was designed.
+const ROUND: f32 = 1.5;
+
 pub struct Shared {
     dwrite: IDWriteFactory,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
@@ -72,6 +75,10 @@ impl Shared {
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
             })
         }
+    }
+    /// The radius to draw where `radius` was designed, never more than fits.
+    pub fn corner(&self, radius: f32, w: f32, h: f32) -> f32 {
+        (radius * ROUND).min(w / 2.0).min(h / 2.0)
     }
     /// Empty name: the system's own typeface.
     pub fn set_family(&self, name: &str) {
@@ -244,21 +251,21 @@ impl<'a> Painter<'a> {
         if col.a <= 0.0 || a.w <= 0.0 || a.h <= 0.0 || !self.sees(a) {
             return;
         }
-        let q = radius.min(a.w / 2.0).min(a.h / 2.0);
+        let q = self.shared().corner(radius, a.w, a.h);
         if let Some(b) = self.brush(col) {
             unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b) }
         }
     }
     pub fn fill_gradient(&self, a: Rect, radius: f32, stops: &[(f32, Color)], horizontal: bool) {
-        let q = radius.min(a.w / 2.0).min(a.h / 2.0);
+        let q = self.shared().corner(radius, a.w, a.h);
         let end = if horizontal { (a.right(), a.y) } else { (a.x, a.bottom()) };
         if let Some(b) = self.gradient(stops, (a.x, a.y), end) {
             unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b) }
         }
     }
     pub fn stroke(&self, a: Rect, radius: f32, width: f32, col: Color) {
+        let q = (self.shared().corner(radius, a.w, a.h) - width / 2.0).max(0.0);
         let a = a.inset(width / 2.0, width / 2.0);
-        let q = (radius - width / 2.0).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
         if let Some(b) = self.brush(col) {
             unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b, width, None) }
         }
@@ -427,7 +434,8 @@ impl<'a> Painter<'a> {
             let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
             let bp = D2D1_BRUSH_PROPERTIES { opacity, transform: m };
             if let Ok(br) = self.dc.CreateBitmapBrush(&img, Some(&props), Some(&bp)) {
-                self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: radius, radiusY: radius }, &br);
+                let q = self.shared().corner(radius, a.w, a.h);
+                self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &br);
             }
         }
     }

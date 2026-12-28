@@ -14,6 +14,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
 
+/// This copy has changes of its own, and an official release would replace them.
+pub const OFFICIAL: bool = false;
+
 /// What came of looking for a new version.
 pub enum Answer {
     Newest(Release),

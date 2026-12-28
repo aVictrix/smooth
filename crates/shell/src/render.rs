@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Island, Spacing};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -28,6 +28,7 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
 /// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// `background=#rrggbb`, `text=`, `search=`, `searchtext=` and `caret=` are what somebody chose in the settings.
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -40,6 +41,12 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        for p in Paint::ALL.into_iter().skip(1) {
+            let key = format!("{p:?}").to_lowercase();
+            *p.of(&mut st.cfg.look) = val(&key).unwrap_or("").into();
+        }
+        st.recolour();
+        st.cfg.bar.spacing = val("spacing").and_then(|v| Spacing::ALL.iter().copied().find(|c| format!("{c:?}").eq_ignore_ascii_case(v))).unwrap_or_default();
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -145,6 +152,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "newer" => {
             st.update = new_version(true);
             What::Home
+        }
+        "colours" => {
+            st.mixing = Some(Mixing::new(Paint::Accent, st.pal.accent));
+            What::Settings(Page::Look)
         }
         "switcher" => What::Switcher,
         "windows" => What::Windows("Notes".into()),
@@ -358,10 +369,10 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": sh.corner(views::radius(&what, r.h), r.w, r.h), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
-                "caret": out.caret.map(four),
+                "caret": out.caret.map(|(r, _)| four(r)),
                 "windows": out.thumbs.iter().map(|(h, r)| serde_json::json!({ "id": h, "at": four(*r) })).collect::<Vec<_>>(),
                 "spots": out.spots.iter().map(|s| serde_json::json!({ "name": s.label, "at": four(s.r) })).collect::<Vec<_>>(),
             });
@@ -425,8 +436,8 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         if let Some((r, t, s)) = &out.marquee {
             p.text(t, *r, *s);
         }
-        if let Some(r) = out.caret {
-            p.fill(r, 0.8, st.pal.accent);
+        if let Some((r, c)) = out.caret {
+            p.fill(r, 0.8, c);
         }
         for (_, r) in &out.thumbs {
             p.fill_gradient(*r, 9.0, &[(0.0, rgb(0x2b3350)), (1.0, rgb(0x10131f))], false);
@@ -440,8 +451,8 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 if let Some((r, q)) = o.ring {
                     p.stroke(r, q, 2.0, st.pal.accent);
                 }
-                if let Some(c) = o.caret {
-                    p.fill(c, 0.8, st.pal.accent);
+                if let Some((r, c)) = o.caret {
+                    p.fill(r, 0.8, c);
                 }
             });
             p.unclip();

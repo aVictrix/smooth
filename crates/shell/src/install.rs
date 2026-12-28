@@ -35,10 +35,22 @@ pub fn autostart() -> bool {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
     !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
 }
+/// After the program was moved, Windows would go on looking for it where it was.
+pub fn mend_autostart() {
+    if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|l| gone(&l)) {
+        let _ = run_from_here();
+    }
+}
+fn gone(line: &str) -> bool {
+    !Path::new(line.trim().trim_matches('"')).exists()
+}
+fn run_from_here() -> Done {
+    util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+}
 pub fn set_autostart(on: bool) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        run_from_here()
     } else {
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
         Ok(())
@@ -297,9 +309,15 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::copy;
+    use super::{copy, exe, gone};
     use std::path::Path;
 
+    #[test]
+    fn knows_when_the_program_was_moved() {
+        let here = exe().display().to_string();
+        assert!(!gone(&here) && !gone(&format!("\"{here}\"")));
+        assert!(gone(&format!("\"{here}.moved\"")));
+    }
     #[test]
     fn knows_which_copy_a_status_line_runs() {
         assert_eq!(copy("C:/Apps/smooth.exe --claude-statusline"), Some(Path::new("C:/Apps/smooth.exe")));

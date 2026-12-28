@@ -3,6 +3,7 @@ use super::bar::{limit, utc};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::Color;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
@@ -192,6 +193,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::Settings => tr("Settings"),
     }
 }
 
@@ -213,6 +215,9 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            l.section(tr("Settings file"));
+            l.button(tr("Save the settings to a file"), tr("With to-dos and events. Private calendar addresses are in it too"), tr("Save"), Act::SaveSettings);
+            l.button(tr("Restore the settings from a file"), "", tr("Restore"), Act::RestoreSettings);
         }
         Page::Look => {
             l.section(tr("Glass"));
@@ -222,11 +227,39 @@ fn rows(l: &mut List, p: Page) {
                 tr("Live blurs what is behind; wallpaper costs less"),
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
-            if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
-                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-                l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+            if !st.solid() {
+                if let Some(q) = l.row(tr("Transparency"), tr("How much of what is behind shows through"), 230.0) {
+                    let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                    l.ui.slider(r, (Look::TINT_MAX - cfg.look.tint) / (Look::TINT_MAX - Look::TINT_MIN), None, tr("Transparency"), Slide::Tint);
+                }
+            } else if cfg.look.glass == Glass::Live {
+                l.note(tr("Transparency effects are switched off in Windows. Only the wallpaper can show through."));
             }
+            l.section(tr("Shape"));
+            l.pick(
+                tr("Spacing"),
+                tr("Between the islands and to the edge of the screen"),
+                picks!(cfg.bar.spacing, bar.spacing; tr("Tight") => Spacing::Tight, tr("Normal") => Spacing::Normal, tr("Wide") => Spacing::Wide),
+            );
+            l.section(tr("Colours"));
+            schemes(l);
+            profiles(l);
             accent(l);
+            for (p, title) in [(Paint::Accent, tr("Own accent colour")), (Paint::Background, tr("Background colour")), (Paint::Text, tr("Text colour"))] {
+                colour(l, p, title, "");
+            }
+            if l.ui.c.hard_to_read() {
+                hard_to_read(l);
+            }
+            l.section(tr("Search box"));
+            search_box(l);
+            colour(l, Paint::Search, tr("Search box colour"), "");
+            colour(l, Paint::SearchText, tr("Search text colour"), "");
+            colour(l, Paint::Caret, tr("Caret colour"), tr("In every text field"));
+            if l.ui.c.search_hard_to_read() {
+                hard_to_read(l);
+            }
+            l.section(tr("Text"));
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
@@ -472,6 +505,7 @@ fn rows(l: &mut List, p: Page) {
             let title = format!("{} {}", tr("Version"), Version::own());
             let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
+                _ if !crate::update::OFFICIAL => drop(l.row(&title, tr("A copy with changes of its own; official versions would replace them"), 0.0)),
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
                 (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
                 (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
@@ -479,7 +513,9 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
-            l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            if crate::update::OFFICIAL {
+                l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            }
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
@@ -520,6 +556,139 @@ fn accent(l: &mut List) {
             _ => hex,
         };
         l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+    }
+}
+
+/// All colours at once: as they come, one's own, and well-known sets.
+fn schemes(l: &mut List) {
+    let st = l.ui.st;
+    let now = st.cfg.look.colours();
+    let mut sets = vec![(tr("Automatic"), Colours::default())];
+    sets.extend(st.cfg.look.own_colours().map(|m| (tr("Yours"), m)));
+    sets.extend(SCHEMES.map(|(name, s)| (name, s.map(String::from))));
+    let kept = st.cfg.look.profiles.iter().find(|p| p.colours == now).map_or(tr("Yours"), |p| &p.name);
+    let worn = sets.iter().find(|s| s.1 == now).map_or(kept, |s| s.0);
+    let Some(q) = l.row(tr("Ready-made colours"), worn, sets.len() as f32 * 48.0) else { return };
+    let mut x = q.right() - sets.len() as f32 * 48.0 + 6.0;
+    for (name, set) in sets {
+        let r = rect(x, q.cy() - 15.0, 42.0, 30.0);
+        x += 48.0;
+        sample(l, r, set, name, tr("Ready-made colours"));
+    }
+}
+
+/// A set of colours in small, worn with a click.
+fn sample(l: &mut List, r: Rect, set: Colours, name: &str, detail: &str) {
+    let st = l.ui.st;
+    let mut look = st.cfg.look.clone();
+    let on = set == look.colours();
+    look.wear(set.clone());
+    let p = st.palette(&look);
+    l.ui.p.fill(r, 9.0, p.solid);
+    l.ui.p.stroke(r, 9.0, if on { 2.0 } else { 1.0 }, if on { l.ui.c.text } else { l.ui.c.faint });
+    l.ui.text("Aa", rect(r.x + 8.0, r.y, 20.0, r.h), 12.0, 600, p.text);
+    l.ui.p.circle(r.right() - 10.0, r.cy(), 4.0, p.accent);
+    let s = l.ui.spot(r, name, 9.0, Act::Set(Rc::new(move |c| c.look.wear(set.clone()))));
+    (s.role, s.detail) = (Role::Radio(on), detail.into());
+}
+
+/// Colours kept under a name, and a place for the ones in use.
+fn profiles(l: &mut List) {
+    let look = &l.ui.st.cfg.look;
+    for p in &look.profiles {
+        let Ok(set) = Colours::try_from(p.colours.clone()) else { continue };
+        let Some(q) = l.row(&p.name, "", 90.0) else { continue };
+        let gone = p.name.clone();
+        let bin = rect(q.right() - 32.0, q.cy() - 16.0, 32.0, 32.0);
+        let s = l.ui.icon_button(bin, g::DELETE, tr("Delete"), Act::Set(Rc::new(move |c| c.look.profiles.retain(|x| x.name != gone))));
+        (s.tip, s.detail) = (Some(tr("Delete").into()), p.name.clone());
+        sample(l, rect(bin.x - 48.0, q.cy() - 15.0, 42.0, 30.0), set, &p.name, tr("Colours"));
+    }
+    if !look.unsaved() {
+        return;
+    }
+    let (title, label) = (tr("Save these colours"), tr("Save"));
+    let w = l.ui.p.measure(label, 13.0, 600) + 32.0;
+    let Some(mut q) = l.row(title, tr("Under a name of your own"), w + 188.0) else { return };
+    l.ui.button(q.cut_right(w).center(w, 32.0), None, label, Kind::Primary, Act::Submit(Field::Profile)).detail = title.into();
+    q.cut_right(8.0);
+    l.ui.field(q.cut_right(180.0).center(180.0, 34.0), Field::Profile, &look.free_name(tr("Colours")), None, 13.0);
+    if let Some(s) = l.ui.out.spots.last_mut() {
+        s.detail = title.into();
+    }
+}
+
+/// The search box as it will look, empty and with something typed. Start is closed while the settings are open.
+fn search_box(l: &mut List) {
+    let r = l.a.cut_top(54.0).inset(0.0, 3.0);
+    if l.dry {
+        return;
+    }
+    let c = l.ui.c.searching();
+    let short = 150.0;
+    for (b, typed) in [(rect(r.x, r.y, r.w - short - 10.0, r.h), false), (rect(r.right() - short, r.y, short, r.h), true)] {
+        l.ui.p.fill(b, 14.0, c.search.unwrap_or(c.raised));
+        let mut a = b.inset(14.0, 0.0);
+        l.ui.p.icon(g::SEARCH, a.cut_left(18.0), 15.0, c.dim);
+        a.cut_left(8.0);
+        if typed {
+            l.ui.text(smooth_core::APP, a, 15.0, 400, c.text);
+            let w = l.ui.p.measure(smooth_core::APP, 15.0, 400);
+            l.ui.p.fill(rect(a.x + w + 1.0, a.cy() - 10.5, 1.6, 21.0), 0.8, c.caret());
+        } else {
+            l.ui.text(tr("Search apps, files and the web"), a, 15.0, 400, c.faint);
+        }
+    }
+}
+
+/// Says so, and offers the way out. Drawn in colours that cannot be the ones that are lost.
+fn hard_to_read(l: &mut List) {
+    let label = tr("Make them readable");
+    let w = l.ui.p.measure(label, 13.0, 600) + 32.0;
+    let Some(q) = l.row("", "", w) else { return };
+    let (s, c) = (tr("These colours are hard to read together"), l.ui.c);
+    l.ui.text(s, rect(q.x, q.y, q.w - w - 14.0, q.h), 13.5, 400, c.solid.ink());
+    let new = l.ui.st.cfg.look.readable(&c);
+    l.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, label, Kind::Primary, Act::Set(Rc::new(move |c| c.look.wear(new.clone())))).detail = s.into();
+}
+
+/// One colour: its sliders behind the dot, its number, the picker, and the way back.
+fn colour(l: &mut List, p: Paint, title: &str, sub: &str) {
+    let st = l.ui.st;
+    let now = p.shown(&l.ui.c);
+    let auto = l.ui.p.measure(tr("Automatic"), 13.0, 600) + 32.0;
+    if let Some(mut q) = l.row(title, sub, 48.0 + 8.0 + 104.0 + 4.0 + 32.0 + 8.0 + auto) {
+        let c = l.ui.c;
+        let r = q.cut_right(auto);
+        if !p.chosen(&st.cfg.look).is_empty() {
+            l.ui.button(r.center(r.w, 32.0), None, tr("Automatic"), Kind::Normal, Act::Set(Rc::new(move |c| p.of(&mut c.look).clear()))).detail = title.into();
+        }
+        q.cut_right(8.0);
+        l.ui.icon_button(q.cut_right(32.0).center(32.0, 32.0), g::PICKER, tr("Colour picker"), Act::TakeColour(p)).detail = title.into();
+        q.cut_right(4.0);
+        l.ui.field(q.cut_right(104.0).center(104.0, 34.0), Field::Colour(p), &now.hex(), None, 13.0);
+        if let Some(s) = l.ui.out.spots.last_mut() {
+            s.detail = title.into();
+        }
+        q.cut_right(8.0);
+        let r = q.cut_right(48.0).center(48.0, 30.0);
+        l.ui.p.circle(r.x + 15.0, r.cy(), 11.0, now);
+        l.ui.p.ring(r.x + 15.0, r.cy(), 11.0, 1.2, 1.0, c.dim, c.dim);
+        let open = st.mixing.is_some_and(|m| m.paint == p);
+        l.ui.p.icon(if open { g::UP } else { g::DOWN }, rect(r.x + 28.0, r.y, 16.0, r.h), 10.0, c.dim);
+        l.ui.spot(r, title, 15.0, Act::Mix(p)).detail = now.hex();
+    }
+    let Some(m) = st.mixing.filter(|m| m.paint == p) else { return };
+    let hsl = Color::from_hsl;
+    let hues: Vec<Color> = (0..=6).map(|i| hsl(i as f32 * 60.0, 1.0, 0.5)).collect();
+    for (name, part, v, track) in [
+        (tr("Hue"), Part::Hue, m.h / 360.0, hues),
+        (tr("Saturation"), Part::Saturation, m.s, vec![hsl(m.h, 0.0, m.l), hsl(m.h, 1.0, m.l)]),
+        (tr("Lightness"), Part::Lightness, m.l, vec![Color::BLACK, hsl(m.h, m.s, 0.5), Color::WHITE]),
+    ] {
+        if let Some(q) = l.row(name, "", 320.0) {
+            l.ui.shades(rect(q.right() - 320.0, q.cy() - 15.0, 320.0, 30.0), v, &track, m.color(), name, Slide::Colour(part));
+        }
     }
 }
 

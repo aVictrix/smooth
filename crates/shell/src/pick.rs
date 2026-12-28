@@ -12,14 +12,28 @@ use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Blocks, so call it on its own thread.
+/// These block, so call them on a thread of their own.
 pub fn file() -> Option<String> {
+    ask(&FileOpenDialog, tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), PCWSTR::null())
+}
+pub fn settings() -> Option<String> {
+    ask(&FileOpenDialog, tr("Settings"), w!("*.toml"), PCWSTR::null())
+}
+/// Windows asks before a file that exists is replaced.
+pub fn new_settings() -> Option<String> {
+    ask(&FileSaveDialog, tr("Settings"), w!("*.toml"), w!("smooth-settings.toml"))
+}
+fn ask(dialog: &GUID, kind: &str, files: PCWSTR, name: PCWSTR) -> Option<String> {
     unsafe {
         CoUninitialize();
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
-        let name = HSTRING::from(tr("Picture"));
-        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp") }]).ok()?;
+        let d: IFileDialog = CoCreateInstance(dialog, None, CLSCTX_ALL).ok()?;
+        let kind = HSTRING::from(kind);
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: files }]).ok()?;
+        if !name.is_null() {
+            d.SetFileName(name).ok()?;
+            d.SetDefaultExtension(w!("toml")).ok()?;
+        }
         d.Show(None).ok()?;
         d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
     }

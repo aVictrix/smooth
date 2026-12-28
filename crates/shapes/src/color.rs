@@ -31,6 +31,20 @@ impl Color {
         let (a, b) = (self.luminance(), o.luminance());
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
+    /// Black or white, whichever can be read on this colour.
+    pub fn ink(self) -> Color {
+        if self.contrast(rgb(0x101014)) >= self.contrast(Color::WHITE) {
+            rgb(0x101014)
+        } else {
+            Color::WHITE
+        }
+    }
+    /// The same colour, moved towards black or white no further than it takes to be read on `back`.
+    pub fn clear_on(self, back: Color, least: f32) -> Color {
+        let end = if back.contrast(Color::BLACK) >= back.contrast(Color::WHITE) { Color::BLACK } else { Color::WHITE };
+        // The way it will be written down, or rounding could take it below again.
+        (0..=20).filter_map(|i| Color::parse(&self.mix(end, i as f32 / 20.0).hex())).find(|c| c.contrast(back) >= least).unwrap_or(end)
+    }
     pub fn hsl(self) -> (f32, f32, f32) {
         let (mx, mn) = (self.r.max(self.g).max(self.b), self.r.min(self.g).min(self.b));
         let (l, d) = ((mx + mn) / 2.0, mx - mn);
@@ -139,6 +153,10 @@ pub struct Palette {
     pub tint: (Color, Color),
     /// The opaque fallback when Windows' transparency effects are off.
     pub solid: Color,
+    /// The box one searches in, if somebody chose a colour for it.
+    pub search: Option<Color>,
+    pub search_text: Option<Color>,
+    pub caret: Option<Color>,
     pub rim: Color,
     pub good: Color,
     pub warn: Color,
@@ -148,8 +166,8 @@ pub struct Palette {
 impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
-        let strength = strength.clamp(0.3, 0.95);
-        let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
+        let strength = strength.clamp(0.0, 0.95);
+        let on_accent = accent.ink();
         if dark {
             let base = Color::from_hsl(h, 0.16, 0.075);
             let deep = Color::from_hsl(h, 0.20, 0.055);
@@ -168,6 +186,9 @@ impl Palette {
                 on_accent,
                 tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
                 solid: Color::from_hsl(h, 0.10, 0.09),
+                search: None,
+                search_text: None,
+                caret: None,
                 rim: Color::WHITE.alpha(0.16),
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
@@ -196,12 +217,62 @@ impl Palette {
                 on_accent: Color::WHITE,
                 tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
                 solid: Color::from_hsl(h, 0.16, 0.95),
+                search: None,
+                search_text: None,
+                caret: None,
                 rim: Color::WHITE.alpha(0.7),
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),
                 bad: rgb(0xdc2626),
             }
         }
+    }
+    /// With colours somebody chose, exactly as they are.
+    pub fn own(mut self, accent: Option<Color>, background: Option<Color>, text: Option<Color>) -> Self {
+        if let Some(c) = accent {
+            (self.accent, self.on_accent) = (c, c.ink());
+        }
+        if let Some(c) = background {
+            (self.solid, self.tint) = (c, (c.alpha(self.tint.0.a), c.alpha(self.tint.1.a)));
+        }
+        if let Some(c) = text {
+            (self.text, self.dim, self.faint) = (c, c.alpha(self.dim.a), c.alpha(self.faint.a));
+        }
+        self
+    }
+    /// For what lies on `back`: text and accent, unless they would be lost there.
+    pub fn on(mut self, back: Color) -> Self {
+        if self.text.contrast(back) < 4.5 {
+            self = self.own(None, None, Some(back.ink()));
+        }
+        if self.accent.contrast(back) < 2.0 {
+            self.accent = back.ink();
+        }
+        self
+    }
+    /// The box one searches in, while one does.
+    pub fn search_box(&self) -> Color {
+        self.search.unwrap_or(self.solid.mix(self.raised.alpha(1.0), self.raised.a))
+    }
+    /// For what lies in that box. A text colour somebody chose is used as it is, for the hint and the icon as well.
+    pub fn searching(self) -> Self {
+        let mut p = self.search.map_or(self, |c| self.on(c));
+        if let Some(c) = self.search_text {
+            (p.text, p.dim, p.faint) = (c, c, c);
+        }
+        p
+    }
+    /// The blinking line in a field.
+    pub fn caret(&self) -> Color {
+        self.caret.unwrap_or(self.accent)
+    }
+    pub fn search_hard_to_read(&self) -> bool {
+        let (p, back) = (self.searching(), self.search_box());
+        p.text.contrast(back) < 4.5 || p.caret().contrast(back) < 2.0
+    }
+    /// Text or accent is lost on the background.
+    pub fn hard_to_read(&self) -> bool {
+        self.text.contrast(self.solid) < 4.5 || self.accent.contrast(self.solid) < 3.0
     }
 }
 
@@ -240,6 +311,69 @@ mod tests {
                 let p = Palette::new(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.7);
                 assert!(p.text.contrast(p.solid) > 7.0);
                 assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} dark {dark}: {}", p.on_accent.contrast(p.accent));
+            }
+        }
+    }
+    #[test]
+    fn chosen_colours_are_used_as_they_are() {
+        let (a, b, t) = (rgb(0xffff00), rgb(0x203040), rgb(0xffe0c0));
+        for dark in [true, false] {
+            let p = Palette::new(dark, a, 0.7).own(Some(a), Some(b), Some(t));
+            assert_eq!((p.accent, p.solid, p.text), (a, b, t));
+            assert_eq!([p.tint.0, p.tint.1].map(|c| c.alpha(1.0)), [b, b]);
+            assert_eq!([p.dim, p.faint].map(|c| c.alpha(1.0)), [t, t]);
+            // How much shows through is still up to the tint.
+            assert_eq!(p.tint.0.a, Palette::new(dark, a, 0.7).tint.0.a);
+            assert!(p.on_accent.contrast(a) > 4.5);
+            assert_eq!(Palette::new(dark, a, 0.7).own(None, None, None), Palette::new(dark, a, 0.7));
+        }
+    }
+    #[test]
+    fn nothing_is_lost_in_a_box_of_any_colour() {
+        let p = Palette::new(true, rgb(0xfb923c), 0.7);
+        assert_eq!(p.on(rgb(0x202020)), p);
+        for back in [0xffffff, 0x000000, 0xfb923c, 0x808080, 0xffff00, 0x0000ff] {
+            let q = p.on(rgb(back));
+            assert!(q.text.contrast(rgb(back)) >= 4.5 && q.accent.contrast(rgb(back)) >= 2.0, "{back:06x}");
+            assert_eq!(q.faint.a, p.faint.a);
+        }
+    }
+    #[test]
+    fn the_text_one_searches_with_has_its_own_colour() {
+        let mut p = Palette::new(true, rgb(0xfb923c), 0.7);
+        assert_eq!(p.searching(), p);
+        p.search_text = Some(rgb(0x00ff00));
+        let q = p.searching();
+        // The hint and the magnifier too, not only what is typed.
+        assert_eq!([q.text, q.dim, q.faint], [rgb(0x00ff00); 3]);
+        assert_eq!(p.text, rgb(0xf6f6f8));
+        assert!(!p.search_hard_to_read());
+        // Kept even where it is lost; that is only said.
+        p.search = Some(rgb(0x00ee00));
+        assert_eq!(p.searching().text, rgb(0x00ff00));
+        assert!(p.search_hard_to_read());
+        p.search_text = None;
+        assert!(!p.search_hard_to_read());
+    }
+    #[test]
+    fn the_caret_follows_the_accent_until_it_has_a_colour() {
+        let mut p = Palette::new(true, rgb(0xfb923c), 0.7);
+        assert_eq!(p.caret(), rgb(0xfb923c));
+        (p.search, p.caret) = (Some(rgb(0x000000)), Some(rgb(0x00ff00)));
+        assert_eq!((p.caret(), p.searching().caret(), p.accent), (rgb(0x00ff00), rgb(0x00ff00), rgb(0xfb923c)));
+        assert!(!p.search_hard_to_read());
+        p.caret = Some(rgb(0x080808));
+        assert!(p.search_hard_to_read(), "lost in the box");
+    }
+    #[test]
+    fn tells_when_colours_cannot_be_read() {
+        let p = |accent, back, text| Palette::new(true, rgb(accent), 0.7).own(Some(rgb(accent)), Some(rgb(back)), Some(rgb(text))).hard_to_read();
+        assert!(!p(0xfb923c, 0x101014, 0xffffff));
+        assert!(p(0xfb923c, 0xffffff, 0xeeeeee));
+        assert!(p(0x111111, 0x101014, 0xffffff));
+        for dark in [true, false] {
+            for h in (0..360).step_by(15) {
+                assert!(!Palette::new(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.7).hard_to_read(), "hue {h} dark {dark}");
             }
         }
     }

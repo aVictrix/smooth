@@ -5,6 +5,8 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::backup::Backup;
+use smooth_core::color::Color;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -60,6 +62,7 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::Close if matches!(self.panel(), Some(What::Settings(_))) => self.shut(true),
             Act::Close => self.close(true),
 
             Act::App(id) => self.app(&id, at.monitor),
@@ -99,7 +102,7 @@ impl App {
             }
             Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
             Act::ChooseIcon(id) => {
-                self.close(false);
+                self.make_room();
                 jobs::choose_icon(&self.link, id);
             }
             Act::ResetIcon(id) => self.set(|c| {
@@ -406,8 +409,27 @@ impl App {
                     crate::update::fetch(&self.link, r, self.run.trial);
                 }
             }
+            Act::Mix(p) => {
+                let open = self.st.mixing.is_some_and(|m| m.paint == p);
+                self.st.mixing = (!open).then(|| Mixing::new(p, p.shown(&self.st.pal)));
+                self.dirty |= topic::VIEW;
+            }
+            Act::SaveSettings => {
+                self.make_room();
+                jobs::save_settings(&self.link, Backup { config: self.st.cfg.clone(), todos: self.st.todos.clone(), events: self.st.own.clone() });
+            }
+            Act::RestoreSettings => {
+                self.make_room();
+                jobs::restore_settings(&self.link);
+            }
+            Act::TakeColour(p) => {
+                self.make_room();
+                self.picking = Some(p);
+                crate::pick::colour(&self.link);
+            }
             Act::ColorPicker => {
-                self.close(false);
+                self.make_room();
+                self.picking = None;
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
@@ -513,6 +535,13 @@ impl App {
         }
         clipboard::write(self.link_host(), &clipboard::Clip::Text(t.into()))
     }
+    pub fn restore(&mut self, b: Backup) {
+        self.set(|c| *c = b.config.clone());
+        b.add_lists(&mut self.st.todos, &mut self.st.own);
+        self.todos_changed();
+        self.events_changed();
+        self.say(tr("Settings restored"), "");
+    }
     fn todos_changed(&mut self) {
         self.unsaved.todos = true;
         self.after(Tick::Save, 500);
@@ -607,7 +636,13 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Profile => {
+                let free = self.st.cfg.look.free_name(tr("Colours"));
+                clear(self);
+                self.set_field(None);
+                self.set(|c| c.look.save_as(if text.is_empty() { &free } else { &text }));
+            }
+            Field::Name | Field::Font | Field::Github | Field::Colour(_) => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -622,22 +657,36 @@ impl App {
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
                 self.set(|c| c.feeds.github = name)
             }
+            // A whole colour was taken while it was typed; half of one gives way to what is set.
+            Field::Colour(p) => {
+                if !t.is_empty() && Color::parse(&t).is_none() {
+                    self.say(tr("A colour looks like #ff8800"), "");
+                }
+                self.st.write_colour(p);
+            }
             _ => {}
         }
     }
 
     /// The colour under the pointer, and the click that takes it.
-    pub fn picked(&mut self, p: Option<(smooth_core::color::Color, i32, i32, bool)>) {
+    pub fn picked(&mut self, p: Option<(Color, i32, i32, bool)>) {
         self.shown.picker = None;
         self.dirty |= topic::VIEW;
-        let Some((c, x, y, taken)) = p else { return };
+        let Some((c, x, y, taken)) = p else {
+            self.picking = None;
+            return self.settings_back();
+        };
         let hex = c.hex();
-        if taken {
+        if !taken {
+            self.cursor_tip(hex, x, y);
+        } else if let Some(p) = self.picking.take() {
+            self.set(|c| *p.of(&mut c.look) = hex);
+            self.settings_back();
+        } else {
             self.copy(&hex);
             self.keep(StashKind::Text(hex.clone()));
             self.say(tr("Copied"), &hex);
-        } else {
-            self.cursor_tip(hex, x, y);
+            self.settings_back();
         }
     }
 

@@ -3,6 +3,15 @@
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 <p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
 
+> **This is a modified copy** of [fursonek/smooth](https://github.com/fursonek/smooth) 0.6.0, changed on 28 December 2026 and under the
+> same licence (GPL-3.0). It is not the official program: [download this copy](https://github.com/aVictrix/smooth/releases/latest).
+>
+> - Any colour for accent, background, text, search box and caret, ready-made sets, and your own sets under a name.
+> - Transparency, spacing of the bar, and rounder corners.
+> - Settings, to-dos and events can be saved to a file and restored from it.
+> - A button for the settings on the bar; only their own button closes them.
+> - It never looks for new versions, because an official one would replace these changes.
+
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
@@ -112,7 +121,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest). It is one file:
+Download `smooth.exe` from the [latest release](https://github.com/aVictrix/smooth/releases/latest). It is one file:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
