@@ -197,9 +197,11 @@ impl Motion {
     pub fn emerge(&self, near: f32) -> Option<Spring> {
         self.spring(23.0 + 4.0 * near, 0.78 - 0.24 * near)
     }
-    /// Going back over it.
-    pub fn sink(&self) -> Option<Spring> {
-        self.spring(24.0, 1.0)
+    /// Going back over it, and how long until it is out of sight. Unhurried, unless a game or a
+    /// video needs the screen.
+    pub fn sink(&self, hurry: bool) -> (Option<Spring>, Duration) {
+        let (omega, ms) = if hurry { (24.0, 140.0) } else { (8.0, 450.0) };
+        (self.spring(omega, 1.0), self.time(ms))
     }
     /// When the wave that starts at the pointer gets `far` away from it.
     pub fn wave(&self, far: f32) -> Duration {
@@ -306,6 +308,21 @@ mod tests {
         assert!(m.wave(0.0).is_zero() && m.wave(-5.0).is_zero());
         assert!(m.wave(100.0) < m.wave(300.0) && m.wave(1e6) <= Duration::from_millis(121));
         assert!(m.emerge(1.0).unwrap().overshoot() > m.emerge(0.0).unwrap().overshoot());
+    }
+
+    #[test]
+    fn it_leaves_slowly_unless_something_needs_the_screen() {
+        let m = Motion::default();
+        assert!(m.sink(false).1 > m.sink(true).1);
+        for (on, time) in [m.sink(false), m.sink(true)] {
+            let t0 = Instant::now();
+            let mut a = Animated::new(0.0);
+            a.go(t0, 1.0, on);
+            // Nearly there by the time it cannot be seen any more.
+            assert!(a.value(t0 + time) > 0.8);
+        }
+        let still = Motion { reduced: true, ..Default::default() };
+        assert_eq!(still.sink(false), (None, Duration::ZERO));
     }
 
     #[test]
