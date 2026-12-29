@@ -290,7 +290,8 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
             l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
+            let label = if st.arranging { tr("Done") } else { tr("Edit") };
+            l.button(tr("Arrange the bar"), tr("Drag the islands where you want them, or pull an end to make one longer. Click one when you are done"), label, Act::Arrange);
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);

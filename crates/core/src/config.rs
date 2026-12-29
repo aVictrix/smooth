@@ -146,6 +146,10 @@ impl Island {
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
     }
+    /// The round buttons stay round.
+    pub fn stretches(self) -> bool {
+        !matches!(self, Island::Settings | Island::ShowDesktop)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -225,6 +229,10 @@ pub struct Bar {
     pub edge: Edge,
     pub spacing: Spacing,
     pub order: Vec<Island>,
+    /// Where islands were put by hand: the middle of each, as a part of the width of the screen. Empty: one row in the middle.
+    pub places: BTreeMap<Island, f32>,
+    /// Islands made longer than what is in them, as a part of the width of the screen.
+    pub widths: BTreeMap<Island, f32>,
     /// The button for the settings was put on the bar of an older file, once. Whoever takes it off keeps it off.
     #[serde(default)]
     pub settings_offered: bool,
@@ -487,6 +495,8 @@ impl Default for Bar {
             edge: Edge::Bottom,
             spacing: Spacing::Normal,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai, Settings],
+            places: Default::default(),
+            widths: Default::default(),
             settings_offered: true,
             all_screens: true,
             apps_on: AppsOn::Everywhere,
@@ -606,6 +616,8 @@ impl Config {
             let at = self.bar.order.len() - usize::from(self.bar.order.last() == Some(&Island::ShowDesktop));
             self.bar.order.insert(at, Island::Settings);
         }
+        self.bar.places.retain(|_, at| (0.0..=1.0).contains(at));
+        self.bar.widths.retain(|i, w| i.stretches() && (0.0..=1.0).contains(w));
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
@@ -672,6 +684,10 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        c.bar.places = [(Island::Pill, 0.5), (Island::ShowDesktop, 0.975)].into();
+        c.bar.widths = [(Island::Apps, 0.25)].into();
+        assert!(Config::parse("[bar.widths]\npill = -1.0\napps = inf\nsettings = 0.5").bar.widths.is_empty());
+        assert!(Config::parse("[bar.places]\npill = 7.0\napps = nan").bar.places.is_empty());
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);

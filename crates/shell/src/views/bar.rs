@@ -82,7 +82,18 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+    // In one that was made longer, the content stays in the middle.
+    let x = if st.cfg.bar.widths.contains_key(&i) { ((ui.p.area().w - size(st, sh, ctx, i).0) / 2.0).floor().max(0.0) } else { 0.0 };
+    island(&mut Flow { ui: Some(ui), sh, c, x, h }, st, ctx, i);
+    if st.arranging {
+        let a = ui.p.area();
+        ui.p.stroke(a.inset(1.0, 1.0), super::radius(&What::Island(i), a.h) - 1.0, 2.0, c.accent);
+        if i.stretches() {
+            for x in [5.0, a.w - 7.5] {
+                ui.p.fill(rect(x, a.h / 2.0 - 6.0, 2.5, 12.0), 1.25, c.accent);
+            }
+        }
+    }
 }
 
 /// What an island says, in words.
@@ -266,7 +277,7 @@ pub const SETTINGS: &str = "smooth:settings";
 
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
-    let day = Date::of(st.now);
+    let (from, day) = (f.x, Date::of(st.now));
     match i {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
@@ -389,7 +400,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let cfg = &st.cfg.ai;
             if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
-                f.x = (f.h - 24.0) / 2.0;
+                f.x = from + (f.h - 24.0) / 2.0;
                 f.add(24.0, |ui, r| {
                     for (i, (_, w)) in on_bar(st).take(3).enumerate() {
                         let v = w.used / 100.0;
@@ -441,7 +452,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
         }
         Island::Wallpaper => {
-            f.x = 5.0;
+            f.x = from + 5.0;
             f.add(74.0, |ui, r| {
                 let r = r.inset(0.0, 5.0);
                 match &st.wallpaper {

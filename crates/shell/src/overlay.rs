@@ -140,7 +140,7 @@ pub struct Overlay {
     pub show: isize,
     pub input: isize,
     pub input_bounds: (i32, i32, i32, i32),
-    gfx: Rc<Gfx>,
+    pub gfx: Rc<Gfx>,
     _target: DesktopWindowTarget,
     /// The islands, and what opens above them.
     bars: ContainerVisual,

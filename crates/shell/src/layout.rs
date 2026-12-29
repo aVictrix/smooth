@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island};
-use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
+use smooth_core::layout::{fit_apps, grow, row, spread, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -43,26 +43,39 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
+    // Being longer takes only what is left over.
+    let mut left = ctx.w - gap - items.iter().map(|i| i.w + gap).sum::<f32>();
+    for i in &mut items {
+        let more = st.cfg.bar.widths.get(&i.kind).map_or(0.0, |w| (w * ctx.w).round() - i.w).min(left.floor()).max(0.0);
+        i.w += more;
+        left -= more;
+    }
+    let places = &st.cfg.bar.places;
+    let loose = !places.is_empty();
     // At the end of the row, the button for the desktop goes to the corner, where Windows has its own. The rest stays in the middle.
-    let corner = items.pop_if(|i| i.kind == Island::ShowDesktop).map(|i| Placed { kind: i.kind, x: (ctx.w - gap - i.w).floor(), w: i.w });
-    let mut placed = row(&items, ctx.w, gap);
+    let corner = items.pop_if(|i| i.kind == Island::ShowDesktop && !places.contains_key(&i.kind)).map(|i| Placed { kind: i.kind, x: (ctx.w - gap - i.w).floor(), w: i.w });
+    let line_up = |items: &[Item<Island>]| match loose {
+        true => spread(&items.iter().map(|i| (*i, places.get(&i.kind).copied())).collect::<Vec<_>>(), ctx.w, gap),
+        false => row(items, ctx.w, gap),
+    };
+    let mut placed = line_up(&items);
     let corner = corner.filter(|c| {
         let room = placed.last().is_none_or(|p| p.x + p.w + gap <= c.x);
         if !room {
             items.push(Item { kind: c.kind, w: c.w });
-            placed = row(&items, ctx.w, gap);
+            placed = line_up(&items);
         }
         room
     });
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
-        let at = order.iter().position(|o| *o == i).unwrap_or(mid);
-        let hold = match at.cmp(&mid) {
+        let at = |i: Island| placed.iter().position(|p| p.kind == i);
+        let hold = match at(i).cmp(&at(Island::Pill)) {
             Ordering::Less => 1.0,
             Ordering::Equal => 0.5,
             Ordering::Greater => 0.0,
         };
-        placed = grow(&placed, i, s.0, hold, ctx.w, gap, gap);
+        placed = grow(&placed, i, s.0, hold, ctx.w, gap, gap, loose);
     }
     // Like everything next to a panel, it leaves when there is no room for both.
     placed.extend(corner.filter(|c| placed.last().is_none_or(|p| p.x + p.w + gap <= c.x)));
@@ -243,6 +256,39 @@ mod tests {
             let pill = v.iter().find(|i| i.0 == Island::Pill).unwrap().1;
             assert_eq!(pill.bottom(), ctx.h - spacing.gap());
             assert!(strip(&st) > ctx.h - pill.y, "windows stay clear of the pill");
+        }
+    }
+    #[test]
+    fn islands_put_somewhere_stay_there_and_the_rest_joins_them() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let row = islands(&st, &sh, &mut ctx, None);
+        // Remembering the places of the row changes nothing.
+        st.cfg.bar.places = row.iter().map(|(i, r)| (*i, r.cx() / ctx.w)).collect();
+        assert!(islands(&st, &sh, &mut ctx, None).iter().zip(&row).all(|(a, b)| a.0 == b.0 && (a.1.x - b.1.x).abs() <= 1.0));
+        st.cfg.bar.places.insert(Island::Settings, 0.1);
+        st.cfg.bar.order.push(Island::ShowDesktop);
+        let v = islands(&st, &sh, &mut ctx, None);
+        let of = |v: &[(Island, Rect)], i| v.iter().find(|p| p.0 == i).unwrap().1;
+        assert_eq!((v[0].0, v[0].1.cx().round()), (Island::Settings, 192.0));
+        assert!((of(&v, Island::Pill).x - of(&row, Island::Pill).x).abs() <= 1.0, "the others stay");
+        assert_eq!(of(&v, Island::ShowDesktop).right(), ctx.w - gap(&st), "a new one for the desktop still has the corner");
+        // A panel of its own does not pull the others together.
+        let v = islands(&st, &sh, &mut ctx, Some((Island::Pill, (420.0, 400.0))));
+        assert_eq!(of(&v, Island::Settings).cx().round(), 192.0);
+    }
+    #[test]
+    fn a_longer_island_takes_only_room_nobody_needs() {
+        let sh = shared();
+        for w in [1920.0, 1280.0, 800.0] {
+            let (mut ctx, mut st) = screen(w, 720.0);
+            let row = islands(&st, &sh, &mut ctx, None);
+            let apps = ctx.apps;
+            st.cfg.bar.widths = [(Island::Apps, 0.9), (Island::Pill, 0.9)].into();
+            let v = islands(&st, &sh, &mut ctx, None);
+            assert_eq!((v.len(), ctx.apps), (row.len(), apps), "nothing is lost");
+            assert!(v.iter().zip(&row).all(|(a, b)| a.0 == b.0 && a.1.w >= b.1.w));
+            assert!(v[0].1.x >= gap(&st) - 1.0 && v[v.len() - 1].1.right() <= ctx.w - gap(&st) + 1.0, "{v:?}");
         }
     }
     #[test]

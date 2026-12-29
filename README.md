@@ -8,6 +8,7 @@
 >
 > - Any colour for accent, background, text, search box and caret, ready-made sets, and your own sets under a name.
 > - Transparency, spacing of the bar, and rounder corners.
+> - Islands stand wherever you drag them along the edge, as long as you like (right click → *Arrange the bar*).
 > - Settings, to-dos and events can be saved to a file and restored from it.
 > - A button for the settings on the bar; only their own button closes them.
 > - It never looks for new versions, because an official one would replace these changes.
@@ -23,7 +24,7 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 ## What it does
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
-activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
+activity, screen time, wallpaper. Drag apps to reorder them; right click → *Arrange the bar* lets you drag the islands anywhere along the edge and pull their ends to make them longer. Icons grow under the pointer, windows show live
 previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
 screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both

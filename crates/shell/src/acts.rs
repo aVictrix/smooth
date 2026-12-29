@@ -409,6 +409,12 @@ impl App {
                     crate::update::fetch(&self.link, r, self.run.trial);
                 }
             }
+            Act::Arrange => {
+                self.close(false);
+                self.st.arranging ^= true;
+                self.dirty |= topic::ALL;
+                self.aside();
+            }
             Act::Mix(p) => {
                 let open = self.st.mixing.is_some_and(|m| m.paint == p);
                 self.st.mixing = (!open).then(|| Mixing::new(p, p.shown(&self.st.pal)));

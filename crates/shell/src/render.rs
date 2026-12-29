@@ -47,6 +47,7 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         st.recolour();
         st.cfg.bar.spacing = val("spacing").and_then(|v| Spacing::ALL.iter().copied().find(|c| format!("{c:?}").eq_ignore_ascii_case(v))).unwrap_or_default();
+        st.arranging = has("arranging");
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));

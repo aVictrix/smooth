@@ -310,6 +310,8 @@ pub enum Act {
     ColorPicker,
     /// Open or close the sliders of a colour.
     Mix(Paint),
+    /// Start or stop arranging the islands.
+    Arrange,
     /// Take it from the screen.
     TakeColour(Paint),
     SaveSettings,
@@ -505,6 +507,8 @@ pub struct State {
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub mixing: Option<Mixing>,
+    /// The islands can be dragged, and do nothing else.
+    pub arranging: bool,
     pub results: Vec<Hit>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
@@ -589,6 +593,7 @@ impl State {
             drafts: Default::default(),
             field: None,
             mixing: None,
+            arranging: false,
             results: vec![],
             clips: vec![],
             sort: Sort::All,
