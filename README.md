@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/aVictrix/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center"><a href="https://github.com/aVictrix/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ycz7vNBYUj">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
 
 > **This is a modified copy** of [fursonek/smooth](https://github.com/fursonek/smooth) 0.6.0, changed on 28 December 2026 and under the
 > same licence (GPL-3.0). It is not the official program: [download this copy](https://github.com/aVictrix/smooth/releases/latest).
