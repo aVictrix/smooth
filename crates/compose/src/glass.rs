@@ -44,6 +44,8 @@ pub struct GlassStyle {
     shadow_reach: f32,
     /// How far it falls, and which way.
     shadow_drop: (f32, f32),
+    /// Where the wallpaper lies, seen from the overlay; without it they start at the same point and are of one size.
+    pub ground: Option<Rect>,
 }
 
 impl GlassStyle {
@@ -64,7 +66,7 @@ impl GlassStyle {
         };
         let shadow = if strength > 0.0 { Some(make()?) } else { None };
         let drop = (reach * 0.18).round();
-        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
+        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop), ground: None })
     }
 }
 
@@ -250,8 +252,10 @@ impl Glass {
         if let Backdrop::Wallpaper(_) = s.backdrop {
             self.backdrop.StopAnimation(h!("Offset"))?;
             self.backdrop.StopAnimation(h!("Size"))?;
-            self.backdrop.SetOffset(Vector3::default())?;
-            self.backdrop.SetSize(self.rim.Size()?)?;
+            let whole = self.rim.Size()?;
+            let g = s.ground.unwrap_or(rect(0.0, 0.0, whole.X, whole.Y));
+            self.backdrop.SetOffset(Vector3 { X: g.x, Y: g.y, Z: 0.0 })?;
+            self.backdrop.SetSize(Vector2 { X: g.w, Y: g.h })?;
         } else {
             self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
@@ -277,6 +281,11 @@ impl Glass {
         let (r, (dx, dy)) = (s.shadow_reach, s.shadow_drop);
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {}, g.py - g.h * g.ay - {}, 0)", r - dx, r - dy)))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+
+    /// The overlay has moved, the wallpaper has not.
+    pub fn ground(&self, x: f32, y: f32) -> Result<()> {
+        self.backdrop.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {

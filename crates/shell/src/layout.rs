@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
-use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
+use smooth_core::layout::{fit_apps, grow, make_room, rows, spread, Item, Placed, Seat};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -30,6 +30,15 @@ pub fn sink(st: &State) -> f32 {
 /// side where the user has put it.
 pub fn mirrored(st: &State) -> bool {
     st.rtl && !st.cfg.bar.edge.upright()
+}
+
+/// Whether the islands lie where somebody put each of them. An upright bar keeps its three rows.
+pub fn by_hand(st: &State) -> bool {
+    !st.cfg.bar.places.is_empty() && !st.cfg.bar.edge.upright()
+}
+/// Whether an island was made longer than its content.
+pub fn stretched(st: &State, i: Island) -> bool {
+    !st.cfg.bar.edge.upright() && st.cfg.bar.widths.contains_key(&i)
 }
 
 /// Places in units of the interface, on a screen of `w`×`h` such units, in the order one reads, or from top to bottom. Fills
@@ -74,11 +83,28 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = long(*ctx, Island::Apps);
     }
-    let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
-    let mut placed = rows([&left, &middle, &right], width, GAP, margin);
+    // Being longer takes only what is left over.
+    let mut free = width - margin * 2.0 + GAP - items.iter().map(|i| i.w + GAP).sum::<f32>();
+    for i in items.iter_mut().filter(|i| stretched(st, i.kind)) {
+        let more = ((bar.widths[&i.kind] * width).round() - i.w).min(free.floor()).max(0.0);
+        i.w += more;
+        free -= more;
+    }
+    let zones = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
+    let mut placed = if by_hand(st) {
+        spread(&zones.iter().flatten().map(|i| (*i, bar.places.get(&i.kind).copied())).collect::<Vec<_>>(), width, GAP, margin)
+    } else {
+        rows([&zones[0], &zones[1], &zones[2]], width, GAP, margin)
+    };
     if let Some((i, s)) = grown {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
+        let along = |i: Island| placed.iter().position(|p| p.kind == i);
         let hold = match bar.zone(i) {
+            _ if by_hand(st) => match along(Island::Pill).and_then(|pill| Some(along(i)?.cmp(&pill))) {
+                Some(Ordering::Less) => 1.0,
+                Some(Ordering::Greater) => 0.0,
+                _ => 0.5,
+            },
             Some(Zone::Left) => 0.0,
             Some(Zone::Right) => 1.0,
             _ if bar.zone(Island::Pill) != Some(Zone::Middle) => 0.5,
@@ -241,13 +267,6 @@ pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32)) -> Rect {
 }
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
-}
-/// The same, moved away from the middle, but never off the screen. Also returns how far that was possible.
-pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
-    let m = middle(ctx, s);
-    let within = |at: f32, room: f32| at.clamp(MARGIN, (room - MARGIN).max(MARGIN)).round();
-    let (x, y) = (within(m.x + by.0, ctx.w - m.w), within(m.y + by.1, ctx.h - m.h));
-    (rect(x, y, m.w, m.h), (x - m.x, y - m.y))
 }
 
 #[cfg(test)]
@@ -569,15 +588,6 @@ mod tests {
         }
     }
     #[test]
-    fn moved_settings_stay_on_the_screen() {
-        let (ctx, _) = screen(1366.0, 768.0);
-        let (r, by) = aside(ctx, (880.0, 620.0), (0.0, 0.0));
-        assert_eq!((r, by), (middle(ctx, (880.0, 620.0)), (0.0, 0.0)));
-        let (r, by) = aside(ctx, (880.0, 620.0), (5000.0, -5000.0));
-        assert_eq!((r.right(), r.y), (ctx.w - MARGIN, MARGIN));
-        assert_eq!(aside(ctx, (880.0, 620.0), by).0, r, "it is remembered as far as it got");
-    }
-    #[test]
     fn titles_stand_next_to_the_icons_while_there_is_room() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
@@ -740,6 +750,48 @@ mod tests {
                 assert_eq!((pill.off, seat(v[0].1).at, last), (distance, distance, distance), "{edge:?}");
                 assert_eq!(strip(&st) - pill.far(), 4.0, "the windows end just above it");
             }
+        }
+    }
+    #[test]
+    fn islands_put_somewhere_stay_there_and_the_rest_joins_them() {
+        let sh = Gfx::fonts().unwrap();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let of = |v: &[(Island, Rect)], i: Island| v.iter().find(|p| p.0 == i).unwrap().1;
+        let row = islands(&st, &sh, &mut ctx, None);
+        st.cfg.bar.places = row.iter().map(|(i, r)| (*i, r.cx() / ctx.w)).collect();
+        assert_eq!(islands(&st, &sh, &mut ctx, None), row, "to begin with, nothing moves");
+        st.cfg.bar.put(Island::Settings, Some(Zone::Middle));
+        st.cfg.bar.places.insert(Island::Settings, 0.1);
+        let v = islands(&st, &sh, &mut ctx, None);
+        assert!((of(&v, Island::Settings).cx() - 192.0).abs() <= 1.0);
+        for (i, r) in row.iter().filter(|p| p.0 != Island::Settings) {
+            assert_eq!(of(&v, *i), *r, "{i:?}");
+        }
+        st.cfg.bar.places.remove(&Island::Status);
+        let v = islands(&st, &sh, &mut ctx, None);
+        assert!(v.iter().all(|p| on_screen(ctx, p.1)) && v.iter().any(|p| p.0 == Island::Status));
+        for grown in v.iter().map(|p| p.0).collect::<Vec<_>>() {
+            let open = islands(&st, &sh, &mut ctx, Some((grown, (640.0, 615.0))));
+            let mut open: Vec<_> = open.iter().map(|p| p.1).collect();
+            open.sort_by(|a, b| a.x.total_cmp(&b.x));
+            assert!(open.iter().all(|r| on_screen(ctx, *r)) && open.windows(2).all(|w| w[0].right() <= w[1].x), "{grown:?}");
+        }
+        st.cfg.bar.edge = Edge::Left;
+        assert!(!by_hand(&st));
+    }
+    #[test]
+    fn a_longer_island_takes_only_room_nobody_needs() {
+        let sh = Gfx::fonts().unwrap();
+        for w in [1920.0, 1280.0, 800.0] {
+            let (mut ctx, mut st) = screen(w, 1080.0);
+            let before = islands(&st, &sh, &mut ctx, None);
+            st.cfg.bar.widths = [(Island::Apps, 0.9), (Island::Pill, 0.9)].into();
+            let v = islands(&st, &sh, &mut ctx, None);
+            assert_eq!(v.len(), before.len());
+            assert!(v.iter().all(|p| on_screen(ctx, p.1)) && v.windows(2).all(|w| w[0].1.right() <= w[1].1.x));
+            assert!(v.iter().zip(&before).all(|(a, b)| a.1.w >= b.1.w) && v.iter().map(|p| p.1.w).sum::<f32>() > before.iter().map(|p| p.1.w).sum());
+            st.cfg.bar.widths = [(Island::Apps, 0.001)].into();
+            assert_eq!(islands(&st, &sh, &mut ctx, None), before, "never shorter than what is in it");
         }
     }
 }

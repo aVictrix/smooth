@@ -134,6 +134,34 @@ pub fn drop_at<K: Copy>(parts: [&[Item<K>]; 3], held: Item<K>, x: f32, now: (usi
 }
 
 /// One island of a bar takes a different width, and those it would touch make room. `hold` says which
+/// Islands where somebody put them: each has its middle, as a part of the width. They give way only as far as it takes to
+/// keep `gap` between them. One without a place stands next to its neighbour.
+pub fn spread<K: Copy>(items: &[(Item<K>, Option<f32>)], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let left = |i: &Item<K>, middle: f32| middle * width - i.w / 2.0;
+    let mut out: Vec<Placed<K>> = Vec::with_capacity(items.len());
+    for (i, middle) in items {
+        let x = match (middle, out.last()) {
+            (Some(m), _) => left(i, *m),
+            (None, Some(p)) => p.x + p.w + gap,
+            (None, None) => items.iter().find_map(|(n, m)| Some(left(n, (*m)?) - gap - i.w)).unwrap_or(0.0),
+        };
+        out.push(Placed { kind: i.kind, x: x.round(), w: i.w });
+    }
+    out.sort_by(|a, b| (a.x + a.w / 2.0).total_cmp(&(b.x + b.w / 2.0)));
+    let mut free = margin;
+    for p in &mut out {
+        p.x = p.x.max(free);
+        free = p.x + p.w + gap;
+    }
+    let mut free = width - margin;
+    for p in out.iter_mut().rev() {
+        p.x = p.x.min(free - p.w);
+        free = p.x - gap;
+    }
+    out
+}
+
+/// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
     let Some(p) = row.iter().find(|p| p.kind == who) else { return row.to_vec() };
@@ -163,6 +191,18 @@ pub fn make_room<K: Copy + PartialEq>(row: &[Placed<K>], new: Placed<K>, width: 
         x += p.w + gap;
     }
     out
+}
+
+/// One end of an island is pulled to `to`, the other stays. Neighbours make way as long as there is room for all of them,
+/// and it does not get smaller than `least`.
+#[allow(clippy::too_many_arguments)]
+pub fn stretch<K: Copy + PartialEq>(row: &[Placed<K>], who: K, right: bool, to: f32, least: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
+    let (old, beside) = (row[at], if right { &row[at + 1..] } else { &row[..at] });
+    let taken = beside.iter().map(|p| p.w + gap).sum::<f32>() + margin;
+    let (want, most) = if right { (to - old.x, width - taken - old.x) } else { (old.x + old.w - to, old.x + old.w - taken) };
+    let w = want.round().min(most.floor()).max(least);
+    grow(row, who, w, if right { 0.0 } else { 1.0 }, width, gap, margin)
 }
 
 /// How many apps fit. With overflow one slot goes to the "more" button.
@@ -387,6 +427,37 @@ mod tests {
         // Where two places are the same nobody moves for nothing.
         let full = |now| drop_at([&[it('d', 400.0)], &[it('p', 392.0)], &[]], it('c', 176.0), 504.0, now, 1000.0, 8.0, 8.0);
         assert_eq!((full((0, 1)), full((1, 0))), ((0, 1), (1, 0)));
+    }
+    #[test]
+    fn islands_stay_where_they_were_put() {
+        let at = |p: &[Placed<char>]| p.iter().map(|p| (p.kind, p.x)).collect::<Vec<_>>();
+        let (s, p, a) = (it('s', 200.0), it('p', 200.0), it('a', 300.0));
+        // Sorted by place, whatever the order they come in.
+        let r = spread(&[(s, Some(0.9)), (p, Some(0.5)), (a, Some(0.2))], 1200.0, 8.0, 8.0);
+        assert_eq!(at(&r), [('a', 90.0), ('p', 500.0), ('s', 980.0)]);
+        // A panel that has room moves nobody; one that has not pushes only who is in the way.
+        assert_eq!(at(&grow(&r, 'p', 300.0, 0.5, 1200.0, 8.0, 8.0)), [('a', 90.0), ('p', 450.0), ('s', 980.0)]);
+        assert_eq!(at(&grow(&r, 'p', 400.0, 0.5, 1200.0, 8.0, 8.0)), [('a', 90.0), ('p', 400.0), ('s', 980.0)]);
+        assert_eq!(at(&grow(&r, 'p', 480.0, 0.5, 1200.0, 8.0, 8.0)), [('a', 52.0), ('p', 360.0), ('s', 980.0)]);
+        // On top of each other, off the screen, and without a place: apart, on the screen, beside the neighbour.
+        for m in [[Some(0.5); 3], [Some(0.0); 3], [Some(1.0); 3], [None, Some(0.5), None], [None; 3]] {
+            let r = spread(&[(s, m[0]), (p, m[1]), (a, m[2])], 1200.0, 8.0, 8.0);
+            assert!(r[0].x >= 8.0 && r[2].x + r[2].w <= 1192.0, "{r:?}");
+            assert!(r.windows(2).all(|w| w[1].x >= w[0].x + w[0].w + 8.0), "{r:?}");
+        }
+        assert_eq!(at(&spread(&[(s, None), (p, Some(0.5)), (a, None)], 1200.0, 8.0, 8.0)), [('s', 292.0), ('p', 500.0), ('a', 708.0)]);
+    }
+    #[test]
+    fn an_end_can_be_pulled_and_the_other_stays() {
+        let r = [Placed { kind: 'a', x: 100.0, w: 100.0 }, Placed { kind: 'b', x: 208.0, w: 100.0 }, Placed { kind: 'c', x: 400.0, w: 100.0 }];
+        let pull = |right, to| stretch(&r, 'b', right, to, 100.0, 600.0, 8.0, 8.0).iter().map(|p| (p.x, p.w)).collect::<Vec<_>>();
+        assert_eq!(pull(true, 350.0), [(100.0, 100.0), (208.0, 142.0), (400.0, 100.0)]);
+        assert_eq!(pull(true, 420.0), [(100.0, 100.0), (208.0, 212.0), (428.0, 100.0)]);
+        assert_eq!(pull(false, 150.0), [(42.0, 100.0), (150.0, 158.0), (400.0, 100.0)]);
+        // Never over the edge of the screen, and never smaller than what is in it.
+        assert_eq!(pull(true, 9000.0), [(100.0, 100.0), (208.0, 276.0), (492.0, 100.0)]);
+        assert_eq!(pull(false, -9000.0), [(8.0, 100.0), (116.0, 192.0), (400.0, 100.0)]);
+        assert_eq!(pull(true, 0.0), pull(false, 9000.0));
     }
     #[test]
     fn neighbours_step_back_from_the_one_that_grows() {

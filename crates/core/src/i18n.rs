@@ -471,9 +471,9 @@ pub fn tr(en: &'static str) -> &'static str {
 pub fn english(shown: &str) -> Option<&'static str> {
     current().texts().one.iter().find(|(_, t)| **t == shown).map(|(en, _)| *en)
 }
-/// Whether every language other than English has this text.
+/// Whether this text is translated. Not every language has what this copy adds.
 pub fn known(en: &str) -> bool {
-    LOCALES.iter().skip(1).all(|l| l.texts().one.contains_key(en))
+    find("pl").is_some_and(|l| l.texts().one.contains_key(en))
 }
 
 /// What to understand: English, the language in use, and those the user has a keyboard for.
@@ -748,7 +748,8 @@ mod tests {
     #[test]
     fn catalogs_are_whole() {
         assert_eq!(LOCALES[SOURCE].code, "en");
-        assert!(LOCALES[SOURCE].texts().one.is_empty());
+        // English only has the texts with the name of the program, which is another one here.
+        assert!(LOCALES[SOURCE].texts().one.iter().all(|(k, t)| **t == k.replace(crate::APP, crate::NAME)));
         let codes: HashSet<_> = LOCALES.iter().map(|l| l.code).collect();
         assert_eq!(codes.len(), LOCALES.len(), "a code is used twice");
         let mut tags = HashSet::new();
@@ -770,6 +771,8 @@ mod tests {
             assert!(w.months.len() == 12 && w.months.iter().all(|m| m.iter().any(|m| !m.short)), "{}: @add_months", l.code);
         }
         let first = find("pl").unwrap().texts();
+        // What this copy adds is not in the languages that came later. They show it in English, and all of them lack the same.
+        let later = find("da").unwrap().texts();
         for l in LOCALES.iter().skip(1) {
             let c = l.texts();
             let mut lines = HashSet::new();
@@ -783,12 +786,13 @@ mod tests {
                     assert_eq!(c.forms[key].len(), l.head().rule.forms(), "{}: forms of {key}", l.code);
                     assert!(c.forms[key].iter().all(|f| !f.is_empty()), "{}: empty form of {key}", l.code);
                 } else {
-                    assert_eq!(c.one[key], value.trim(), "{}: packed wrongly: {key}", l.code);
+                    let named = if key.contains(crate::APP) { value.replace(crate::APP, crate::NAME) } else { value.to_string() };
+                    assert_eq!(c.one[key], named.trim(), "{}: packed wrongly: {key}", l.code);
                     assert_eq!(key.matches("{}").count(), value.matches("{}").count(), "{}: placeholders: {key}", l.code);
                 }
             }
             let (a, b): (HashSet<_>, HashSet<_>) = (c.one.keys().collect(), first.one.keys().collect());
-            assert_eq!(a, b, "{}: not the same texts as {}", l.code, "pl");
+            assert!(a == b || a == later.one.keys().collect() && a.is_subset(&b), "{}: not the same texts as pl or da", l.code);
             let (a, b): (HashSet<_>, HashSet<_>) = (c.forms.keys().collect(), first.forms.keys().collect());
             assert_eq!(a, b, "{}: not the same forms as {}", l.code, "pl");
         }

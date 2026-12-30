@@ -49,6 +49,8 @@ pub enum Ime {
 /// What happened, in the order it happened. The first number is the window, points are desktop pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
+    /// The settings are to go.
+    Close,
     Move(isize, i32, i32),
     Leave(isize),
     Press(isize, Button, i32, i32),
@@ -140,10 +142,12 @@ thread_local! {
     /// Asked once, until a setting of Windows changes.
     static LINES: Cell<Option<u32>> = const { Cell::new(None) };
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
-    static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
+    static CURSOR: Cell<PCWSTR> = const { Cell::new(IDC_ARROW) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
+    /// The window of the settings, which is one like those of other programs.
+    static OWN: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
     /// Tells us about the keyboard on the screen while we want it there.
     static PANE: RefCell<Option<(IFrameworkInputPane, u32)>> = const { RefCell::new(None) };
@@ -189,11 +193,11 @@ fn finger(w: WPARAM) -> bool {
     let mut t = POINTER_INPUT_TYPE::default();
     unsafe { GetPointerType((w.0 & 0xffff) as u32, &mut t).is_ok() && t == PT_TOUCH }
 }
-/// The pointer over text: a text cursor.
-pub fn text_cursor(on: bool) {
-    if TEXT_CURSOR.replace(on) != on {
+/// What the pointer looks like over our windows.
+pub fn cursor(c: PCWSTR) {
+    if CURSOR.replace(c) != c {
         unsafe {
-            if let Ok(c) = LoadCursorW(None, if on { IDC_IBEAM } else { IDC_ARROW }) {
+            if let Ok(c) = LoadCursorW(None, c) {
                 SetCursor(Some(c));
             }
         }
@@ -258,7 +262,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Wheel(me, Wheel::new((w.0 >> 16) as i16 as i32), x, y));
             }
             WM_SETCURSOR => {
-                if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
+                if let Ok(c) = LoadCursorW(None, CURSOR.get()) {
                     SetCursor(Some(c));
                 }
                 return LRESULT(1);
@@ -291,7 +295,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     return LRESULT(0);
                 }
             }
-            WM_SYSCOMMAND | WM_CLOSE => return LRESULT(0),
+            WM_SYSCOMMAND | WM_CLOSE => {
+                // From the list of windows, or Alt+F4.
+                if me == OWN.get() && (m == WM_CLOSE || w.0 as u32 & 0xfff0 == SC_CLOSE) {
+                    push(Ev::Close);
+                }
+                return LRESULT(0);
+            }
             WM_IME_SETCONTEXT => {
                 // We draw the composition string inline; keep only the candidate list window.
                 let flags = l.0 & !(ISC_SHOWUICOMPOSITIONWINDOW as isize);
@@ -521,7 +531,7 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         }
         // From Explorer, see `host`.
         let _ = ChangeWindowMessageFilterEx(show, STRIP, MSGFLT_ALLOW, None);
-        let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
+        let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::NAME), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
         SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
         for h in [show, input] {
             // They cover the whole screen, but are not a program in full screen. Without this mark Windows takes them for one,
@@ -546,6 +556,22 @@ fn let_click_take_front(h: HWND) {
     let wanted = smooth_platform::wins::front_is_locked();
     if wanted != takes_front(h) {
         unsafe { SetWindowLongW(h, GWL_EXSTYLE, GetWindowLongW(h, GWL_EXSTYLE) ^ WS_EX_NOACTIVATE.0 as i32) };
+    }
+}
+/// A window of its own: it is in the list of Alt+Tab, and others can be in front of it.
+pub fn own(x: i32, y: i32, w: i32, h: i32) -> Result<isize> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let o = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, CLASS, &HSTRING::from(smooth_core::NAME), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+        // The icon of the program, for the list of Windows.
+        if let Ok(i) = LoadIconW(Some(hi.into()), PCWSTR(1 as _)) {
+            SendMessageW(o, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(i.0 as isize)));
+        }
+        let on = BOOL(1);
+        use windows::Win32::Graphics::Dwm::*;
+        let _ = DwmSetWindowAttribute(o, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+        OWN.set(id(o));
+        Ok(id(o))
     }
 }
 /// Move and resize a window without activating or redrawing it.

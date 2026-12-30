@@ -46,5 +46,7 @@ pub mod wheel;
 
 pub use smooth_shapes::{color, geom, rect, Rect};
 
-/// The one place the product name lives.
+/// What it is called on screen.
+pub const NAME: &str = "A";
+/// The name its folder, its registry entries and its version go by, so that settings survive the new name.
 pub const APP: &str = "Smooth";

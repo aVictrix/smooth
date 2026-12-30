@@ -231,11 +231,11 @@ impl Body {
             }
         }
         match (self.out.caret, &self.caret) {
-            (Some(r), Some(c)) => c.place(px(r, k))?,
-            (Some(r), None) => {
-                let c = Caret::new(cx.gfx, cx.st.pal.accent)?;
+            (Some((r, color)), Some(c)) => c.place(px(r, k), color)?,
+            (Some((r, color)), None) => {
+                let c = Caret::new(cx.gfx, color)?;
                 kids.InsertAtTop(&c.visual)?;
-                c.place(px(r, k))?;
+                c.place(px(r, k), color)?;
                 self.caret = Some(c);
             }
             (None, _) => {
@@ -725,13 +725,13 @@ impl Page {
             }
         }
         match self.out.caret {
-            Some(r) => {
+            Some((r, color)) => {
                 if self.caret.is_none() {
-                    let c = Caret::new(cx.gfx, pal.accent)?;
+                    let c = Caret::new(cx.gfx, color)?;
                     kids.InsertAtTop(&c.visual)?;
                     self.caret = Some(c);
                 }
-                self.caret.as_ref().unwrap().place(px(r, k))?;
+                self.caret.as_ref().unwrap().place(px(r, k), color)?;
             }
             None => {
                 if let Some(c) = self.caret.take() {
@@ -993,9 +993,9 @@ impl Page {
     }
     /// The caret on the page, for input methods.
     pub fn caret(&self) -> Option<Rect> {
-        self.out.caret.or_else(|| {
+        self.out.caret.map(|c| c.0).or_else(|| {
             let b = self.body.as_ref()?;
-            b.out.caret.map(|r| r.offset(b.area.x, b.area.y - b.scroll))
+            b.out.caret.map(|(r, _)| r.offset(b.area.x, b.area.y - b.scroll))
         })
     }
 

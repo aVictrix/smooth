@@ -4,6 +4,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::{env, fs};
 
+/// What the program is called in the texts, and what this copy of it is called on screen (`NAME` in `lib.rs`).
+const APP: &str = "Smooth";
+const NAME: &str = "A";
+
 fn squeeze(lines: &[&str]) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec(lines.join("\n").as_bytes(), 10)
 }
@@ -30,8 +34,10 @@ fn main() {
         let head: Vec<_> = all.lines().take_while(|l| l.starts_with('@')).collect();
         write(format!("{code}.head"), head.join("\n").as_bytes());
         let own: HashMap<_, _> = texts(all).collect();
-        // A text that is missing leaves its line empty. English has none at all.
-        let lines: Vec<_> = keys.iter().map(|k| own.get(k).map_or("", |v| v.trim())).collect();
-        write(format!("{code}.texts"), &if own.is_empty() { vec![] } else { squeeze(&lines) });
+        // A text that is missing leaves its line empty. Those with the name of the program get the one this copy has.
+        let named = |k: &str, t: &str| if k.contains(APP) { if t.is_empty() { k } else { t }.replace(APP, NAME) } else { t.to_owned() };
+        let lines: Vec<_> = keys.iter().map(|k| named(k, own.get(k).map_or("", |v| v.trim()))).collect();
+        let lines: Vec<_> = lines.iter().map(|l| l.as_str()).collect();
+        write(format!("{code}.texts"), &squeeze(&lines));
     }
 }

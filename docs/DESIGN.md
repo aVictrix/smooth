@@ -315,6 +315,13 @@ windows that belong to another one are never offered.
 
 ## Hiding
 
+The settings are a window of their own (`Overlay::window`): an overlay as large as its sheet, with no bar and no shadow, last in the list of
+screens under the id `OWN`. Alt+Tab lists it, other windows can cover it, its empty parts move it. What opens from it opens on the screen
+below it (`App::at_place`).
+
+While the bar is arranged (`State::arranging`), islands go where they are dropped and their ends can be pulled. `bar.places` and `bar.widths`
+keep that as parts of the width of the bar. An upright bar keeps its three rows.
+
 What a screen shows of the bar is one of four things (`Side` in `shell/overlay.rs`): all of it, only the pill, only a panel in the middle
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
@@ -326,7 +333,7 @@ reaches it), whether the pointer called it back, whether something of it is open
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
   The thin line that can be left in its place keeps the window there, though never next to something full screen.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
-  from there. It leaves once the pointer is 80 units away. At the top and at the right, the thread leaves out the corner with the buttons of a
+  from there. It leaves once the pointer is 80 units away, unhurried unless something is full screen. At the top and at the right, the thread leaves out the corner with the buttons of a
   window.
 - If it is told to, it also comes out while a program wants the user (`State::alerts`, the same that turns the line amber), and stays until that is over.
   Not over something that is full screen, and not while nothing is to disturb.

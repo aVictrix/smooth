@@ -201,19 +201,19 @@ impl Motion {
     pub fn emerge(&self, near: f32) -> Option<Spring> {
         self.spring(23.0 + 4.0 * near, 0.78 - 0.24 * near)
     }
-    /// Going back over it.
-    pub fn sink(&self) -> Option<Spring> {
-        self.spring(18.0, 1.0)
+    /// Going back over it. Unhurried, unless a game or a video needs the screen.
+    pub fn sink(&self, hurry: bool) -> Option<Spring> {
+        self.spring(if hurry { 18.0 } else { 9.0 }, 1.0)
     }
     /// The run-up before that: how fast it sets out the other way, as a part of the whole way each second. With the spring it
     /// gets faster, so it goes equally far back at any speed. What is close to the pointer goes further, and nothing where
     /// it is to be calm.
     pub fn run_up(&self, near: f32) -> Option<f32> {
-        self.sink().filter(|_| self.style != Style::Calm).map(|s| s.omega * (0.36 + 0.22 * near))
+        self.sink(false).filter(|_| self.style != Style::Calm).map(|s| s.omega * (0.36 + 0.22 * near))
     }
     /// How long that can be seen.
-    pub fn sinking(&self) -> Duration {
-        self.time(260.0)
+    pub fn sinking(&self, hurry: bool) -> Duration {
+        self.time(if hurry { 260.0 } else { 520.0 })
     }
     /// When the wave that starts at the pointer gets `far` away from it.
     pub fn wave(&self, far: f32) -> Duration {
@@ -269,8 +269,11 @@ mod tests {
     fn leaving_can_be_seen() {
         for speed in [Speed::Relaxed, Speed::Normal, Speed::Snappy] {
             let m = Motion { speed, ..Default::default() };
-            let gone = |part: f32| m.sink().unwrap().sample(0.0, 0.0, 1.0, m.sinking().as_secs_f32() * part).0;
-            assert!(gone(0.2) < 0.4 && gone(1.0) > 0.9, "{speed:?}: {} {}", gone(0.2), gone(1.0));
+            assert!(m.sinking(false) > m.sinking(true));
+            for hurry in [false, true] {
+                let gone = |part: f32| m.sink(hurry).unwrap().sample(0.0, 0.0, 1.0, m.sinking(hurry).as_secs_f32() * part).0;
+                assert!(gone(0.2) < 0.4 && gone(1.0) > 0.9, "{speed:?}: {} {}", gone(0.2), gone(1.0));
+            }
         }
     }
 
@@ -279,7 +282,7 @@ mod tests {
         for speed in [Speed::Relaxed, Speed::Normal, Speed::Snappy] {
             let m = Motion { speed, ..Default::default() };
             for (near, height) in [(0.0, 2.0..4.0), (1.0, 5.0..8.0)] {
-                let at = |part| m.sink().unwrap().sample(0.0, -76.0 * m.run_up(near).unwrap(), 76.0, m.sinking().as_secs_f32() * part);
+                let at = |part| m.sink(false).unwrap().sample(0.0, -76.0 * m.run_up(near).unwrap(), 76.0, m.sinking(false).as_secs_f32() * part);
                 assert!(height.contains(&-at(0.08).0), "{:?}", at(0.08));
                 assert!(at(0.25).1 > 0.0, "on its way after a quarter of the time");
                 assert!((0.9..=1.0).contains(&(at(1.0).0 / 76.0)));

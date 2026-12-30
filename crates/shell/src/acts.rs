@@ -7,6 +7,7 @@ use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::win;
 use smooth_core::agents::Maker;
+use smooth_core::color::Color;
 use smooth_core::config::{Island, Several, Tool, Tools};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -143,6 +144,7 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::CloseSettings => self.close_settings(),
             Act::Close => self.close(true),
             // The menu has the keyboard at the moment.
             Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
@@ -754,8 +756,25 @@ impl App {
                     crate::update::fetch(&self.link, r, self.run.trial);
                 }
             }
+            Act::Arrange => {
+                self.close(false);
+                self.st.arranging ^= true;
+                self.dirty |= topic::ALL;
+                self.aside();
+            }
+            Act::Mix(p) => {
+                let open = self.st.mixing.is_some_and(|m| m.paint == p);
+                self.st.mixing = (!open).then(|| Mixing::new(p, p.shown(&self.st.pal)));
+                self.dirty |= topic::VIEW;
+            }
+            Act::TakeColour(p) => {
+                self.close(false);
+                self.picking = Some(p);
+                crate::pick::colour(&self.link);
+            }
             Act::ColorPicker => {
                 self.close(false);
+                self.picking = None;
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
@@ -1081,7 +1100,13 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            Field::Name | Field::Words | Field::Engine | Field::Github | Field::Colour(_) => self.set_field(None),
+            Field::Profile => {
+                let free = self.st.cfg.look.free_name(tr("Colours"));
+                clear(self);
+                self.set_field(None);
+                self.set(|c| c.look.save_as(if text.is_empty() { &free } else { &text }));
+            }
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1104,25 +1129,37 @@ impl App {
                 let name = feeds::github_user(&t).to_string();
                 self.set(|c| c.feeds.github = name)
             }
+            // A whole colour was taken while it was typed; half of one gives way to what is set.
+            Field::Colour(p) => {
+                if !t.is_empty() && Color::parse(&t).is_none() {
+                    self.say(tr("A colour looks like #ff8800"), "");
+                }
+                self.st.write_colour(p);
+            }
             _ => {}
         }
     }
 
     /// The colour under the pointer, and the click that takes it.
-    pub fn picked(&mut self, p: Option<(smooth_core::color::Color, i32, i32, bool)>) {
+    pub fn picked(&mut self, p: Option<(Color, i32, i32, bool)>) {
         self.shown.picker = None;
         self.dirty |= topic::VIEW;
-        let Some((c, x, y, taken)) = p else { return };
+        let Some((c, x, y, taken)) = p else {
+            self.picking = None;
+            return;
+        };
         let hex = c.hex();
-        if taken {
+        if !taken {
+            self.cursor_tip(hex, x, y);
+        } else if let Some(p) = self.picking.take() {
+            self.set(|c| *p.of(&mut c.look) = hex);
+        } else {
             self.copy(&hex);
             // Our own copies do not come by like those of others.
             if self.st.cfg.feeds.clipboard {
                 self.keep(StashKind::Text(hex.clone()));
             }
             self.say(tr("Copied"), &hex);
-        } else {
-            self.cursor_tip(hex, x, y);
         }
     }
 

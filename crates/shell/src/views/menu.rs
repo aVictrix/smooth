@@ -167,6 +167,20 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::Bar if st.arranging => {
+            let mut v = vec![i(g::CHECK, tr("Done"), Act::Arrange)];
+            if !st.cfg.bar.places.is_empty() || !st.cfg.bar.widths.is_empty() {
+                v.push(i(
+                    g::RESTART,
+                    tr("Back to one row"),
+                    Act::Set(std::rc::Rc::new(|c| {
+                        c.bar.places.clear();
+                        c.bar.widths.clear();
+                    })),
+                ));
+            }
+            v
+        }
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {
@@ -175,9 +189,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             if !super::bar::opens_quick(st) {
                 v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
             }
+            v.extend([i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))), i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands)))]);
+            if !st.cfg.bar.edge.upright() {
+                v.push(i(g::EDIT, tr("Arrange the bar"), Act::Arrange));
+            }
             v.extend([
-                i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
-                i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),

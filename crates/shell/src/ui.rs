@@ -238,7 +238,7 @@ pub struct Out {
     pub day: Option<(Rect, f32)>,
     /// Where the wheel turns the leaves of the calendar.
     pub leaves: Option<Rect>,
-    pub caret: Option<Rect>,
+    pub caret: Option<(Rect, Color)>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
@@ -261,9 +261,10 @@ impl Out {
         self.sprites.iter_mut().for_each(|s| flip(&mut s.r));
         self.thumbs.iter_mut().for_each(|t| flip(&mut t.1));
         self.edits.iter_mut().for_each(|e| flip(&mut e.1));
-        self.pin_cells.iter_mut().chain(&mut self.leaves).chain(&mut self.caret).chain(&mut self.centre).for_each(flip);
+        self.pin_cells.iter_mut().chain(&mut self.leaves).chain(&mut self.centre).for_each(flip);
         self.body.iter_mut().chain(&mut self.day).chain(&mut self.ring).for_each(|b| flip(&mut b.0));
         self.wave.iter_mut().for_each(|w| flip(&mut w.0));
+        self.caret.iter_mut().for_each(|c| flip(&mut c.0));
         self.marquee.iter_mut().chain(&mut self.verse).for_each(|t| flip(&mut t.0));
     }
 }
@@ -430,7 +431,23 @@ impl<'a, 'p> Ui<'a, 'p> {
         if let Some(gl) = glyph {
             self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
         }
-        let s = self.spot(r, label, q, Act::Slide(slide));
+        self.slides(r, v, label, slide)
+    }
+    /// A slider whose track shows the colours it leads to, from one end to the other.
+    pub fn shades(&mut self, r: Rect, value: f32, track: &[Color], now: Color, label: &str, slide: Slide) {
+        let (v, q) = (value.clamp(0.0, 1.0), r.h / 2.0);
+        // The knob stops short of the ends, and so do the colours.
+        let at = |t: f32| q + (r.w - r.h) * t;
+        let stops: Vec<_> = track.iter().enumerate().map(|(i, c)| (at(i as f32 / (track.len() - 1) as f32) / r.w, *c)).collect();
+        self.p.fill_gradient(r, q, &stops, true);
+        let x = r.x + at(v);
+        for (less, c) in [(1.0, Color::BLACK.alpha(0.45)), (2.5, Color::WHITE), (5.0, now)] {
+            self.p.circle(x, r.cy(), q - less, c);
+        }
+        self.slides(r, v, label, slide);
+    }
+    fn slides(&mut self, r: Rect, v: f32, label: &str, slide: Slide) -> &mut Spot {
+        let s = self.spot(r, label, r.h / 2.0, Act::Slide(slide));
         s.role = Role::Slider;
         s.glow = None;
         s.value = v;
@@ -460,7 +477,11 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
         let q = (r.h / 2.0).min(14.0);
-        self.plate(r, q, if on { self.c.raised } else { self.c.well });
+        let (around, search) = (self.c, matches!(f, Field::Search | Field::Clips));
+        if search {
+            self.c = around.searching();
+        }
+        self.plate(r, q, self.c.search.filter(|_| search).unwrap_or(if on { self.c.raised } else { self.c.well }));
         if on && self.c.edge.is_some() {
             self.chosen(r, q, 0.0);
         }
@@ -478,6 +499,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             self.spot(rect(r.x + 23.0, r.cy(), 0.0, 0.0).center(side, side), placeholder, side / 2.0, Act::Submit(f));
         }
         self.edit(a, f, placeholder, size);
+        self.c = around;
     }
     /// The text of a field, its selection, inline IME composition and caret.
     pub fn edit(&mut self, mut a: Rect, f: Field, placeholder: &str, size: f32) {
@@ -523,7 +545,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
         self.p.unclip();
         if on {
-            self.out.caret = Some(rect(a.x + caret - shift, a.cy() - size * 0.7, 1.6, size * 1.4));
+            self.out.caret = Some((rect(a.x + caret - shift, a.cy() - size * 0.7, 1.6, size * 1.4), self.c.caret()));
         }
     }
     /// Draw an app or file picture, or its first letter until it arrives.
@@ -732,7 +754,7 @@ pub mod tests {
             t.place(at, false);
             st.rtl = rtl;
             st.drafts.insert(Field::Agenda, t);
-            easel.draw(&st, screen(1080.0), (300.0, 40.0), |ui| ui.edit(rect(0.0, 0.0, 300.0, 40.0), Field::Agenda, "", 13.0)).caret.unwrap()
+            easel.draw(&st, screen(1080.0), (300.0, 40.0), |ui| ui.edit(rect(0.0, 0.0, 300.0, 40.0), Field::Agenda, "", 13.0)).caret.unwrap().0
         };
         let sh = smooth_compose::Gfx::fonts().unwrap();
         let near = |a: f32, b: f32| assert!((a - b).abs() < 0.1, "{a} is not {b}");

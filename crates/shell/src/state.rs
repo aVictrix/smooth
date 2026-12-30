@@ -4,7 +4,7 @@ use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::calendars::{self, Day};
 use smooth_core::color::{Color, Contrast, Palette};
-use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
+use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Glass, Hide, Island, Look, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -132,6 +132,8 @@ pub enum Menu {
 pub enum Page {
     General,
     Look,
+    /// Every colour, and sets of them.
+    Colours,
     Bar,
     /// What the islands are and show.
     Islands,
@@ -148,8 +150,23 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 15] = [
+        Page::General,
+        Page::Look,
+        Page::Colours,
+        Page::Bar,
+        Page::Islands,
+        Page::Apps,
+        Page::Home,
+        Page::Quick,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -175,6 +192,8 @@ pub enum Field {
     Calendar,
     /// A file or address with limits.
     Limits,
+    /// What the colours in use are kept as.
+    Profile,
     Name,
     /// What the pill says at rest.
     Words,
@@ -185,6 +204,78 @@ pub enum Field {
     Clips,
     /// The search in the settings.
     Find,
+    /// `#rrggbb` of a colour of one's own.
+    Colour(Paint),
+}
+
+/// The colours of the interface that can be chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Paint {
+    Accent,
+    Background,
+    Text,
+    Search,
+    SearchText,
+    Caret,
+}
+impl Paint {
+    pub const ALL: [Paint; 6] = [Paint::Accent, Paint::Background, Paint::Text, Paint::Search, Paint::SearchText, Paint::Caret];
+    /// Where the settings keep it.
+    pub fn of(self, l: &mut Look) -> &mut String {
+        match self {
+            Paint::Accent => &mut l.accent,
+            Paint::Background => &mut l.background,
+            Paint::Text => &mut l.text,
+            Paint::Search => &mut l.search,
+            Paint::SearchText => &mut l.search_text,
+            Paint::Caret => &mut l.caret,
+        }
+    }
+    pub fn chosen(self, l: &Look) -> &str {
+        match self {
+            Paint::Accent => &l.accent,
+            Paint::Background => &l.background,
+            Paint::Text => &l.text,
+            Paint::Search => &l.search,
+            Paint::SearchText => &l.search_text,
+            Paint::Caret => &l.caret,
+        }
+    }
+    /// What it looks like now, chosen or not.
+    pub fn shown(self, p: &Palette) -> Color {
+        match self {
+            Paint::Accent => p.accent,
+            Paint::Background => p.solid,
+            Paint::Text => p.text,
+            Paint::Search => p.search_box(),
+            Paint::SearchText => p.searching().text,
+            Paint::Caret => p.searching().caret(),
+        }
+    }
+}
+
+/// The colour whose sliders are open. Kept apart from the colour itself, because black and grey have no hue to go back to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mixing {
+    pub paint: Paint,
+    pub h: f32,
+    pub s: f32,
+    pub l: f32,
+}
+impl Mixing {
+    pub fn new(paint: Paint, c: Color) -> Mixing {
+        let (h, s, l) = c.hsl();
+        Mixing { paint, h, s, l }
+    }
+    pub fn color(&self) -> Color {
+        Color::from_hsl(self.h, self.s, self.l)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    Hue,
+    Saturation,
+    Lightness,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -201,6 +292,7 @@ pub enum Slide {
     Recent,
     Distance,
     Size,
+    Colour(Part),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,6 +333,7 @@ pub enum Act {
     Open(What),
     Toggle(What),
     Close,
+    CloseSettings,
     App(String),
     /// Go to that second of the song.
     Seek(f64),
@@ -397,6 +490,12 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    /// Open or close the sliders of a colour.
+    Mix(Paint),
+    /// Start or stop arranging the islands.
+    Arrange,
+    /// Take it from the screen.
+    TakeColour(Paint),
     Quit,
     RestartExplorer,
 }
@@ -748,6 +847,9 @@ pub struct State {
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
+    pub mixing: Option<Mixing>,
+    /// The islands can be dragged, and do nothing else.
+    pub arranging: bool,
     pub results: Vec<Hit>,
     pub start_folder: Option<u32>,
     /// The folders that are open in the list of all apps.
@@ -791,8 +893,6 @@ pub struct State {
     pub autostart: bool,
     /// This is the copy that `--install` made.
     pub installed: bool,
-    /// How far the settings were moved from the middle of the screen.
-    pub settings_at: (f32, f32),
 }
 
 /// A screen, as the settings list it.
@@ -945,6 +1045,8 @@ impl State {
             month: false,
             drafts: Default::default(),
             field: None,
+            mixing: None,
+            arranging: false,
             results: vec![],
             start_folder: None,
             open_folders: Default::default(),
@@ -971,7 +1073,6 @@ impl State {
             claude_ready: false,
             autostart: false,
             installed: false,
-            settings_at: (0.0, 0.0),
         }
     }
     /// Whether things move, or are where they belong at once.
@@ -990,21 +1091,57 @@ impl State {
             Saving::Never => false,
         }
     }
-    /// The colours for everything.
-    pub fn colour(&mut self, dark: bool, accent: Color) {
+    /// What a look comes to on this computer.
+    pub fn palette(&self, l: &Look) -> Palette {
         if let Some(c) = self.contrast {
-            self.pal = Palette::contrast(c);
-            return;
+            return Palette::contrast(c);
         }
-        let look = &self.cfg.look;
-        self.pal = Palette::new(dark, accent, look.tint);
-        let line = match look.border {
-            Border::Normal => return,
+        let own = Color::parse(&l.accent);
+        let windows = self.look.accent.filter(|_| l.accent == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
+        let accent = own.or(windows).unwrap_or(self.accent);
+        let dark = l.dark(self.look.dark);
+        let mut p = Palette::new(dark, accent, l.tint).own(own, Color::parse(&l.background), Color::parse(&l.text));
+        (p.search, p.search_text, p.caret) = (Color::parse(&l.search), Color::parse(&l.search_text), Color::parse(&l.caret));
+        let line = match l.border {
+            Border::Normal => return p,
             Border::Clear if dark => Color::WHITE.alpha(0.45),
             Border::Clear => Color::BLACK.alpha(0.30),
             Border::Off => Color::WHITE.alpha(0.0),
         };
-        self.pal.rim = (line, line.alpha(line.a * 0.6));
+        p.rim = (line, line.alpha(line.a * 0.6));
+        p
+    }
+    /// Whether nothing shows through the glass. Without transparency in Windows there is no live blur;
+    /// a picture of the wallpaper, which somebody has to choose, needs nothing from Windows. A contrast theme wants it plain.
+    pub fn solid(&self) -> bool {
+        if self.contrast.is_some() {
+            return true;
+        }
+        match self.cfg.look.glass {
+            Glass::Live => !self.look.transparency,
+            Glass::Wallpaper => false,
+            Glass::Solid => true,
+        }
+    }
+    /// The palette from the settings, and whatever shows a colour in step with it.
+    pub fn recolour(&mut self) {
+        self.pal = self.palette(&self.cfg.look);
+        if let Some(m) = &mut self.mixing {
+            let c = m.paint.shown(&self.pal);
+            if m.color().hex() != c.hex() {
+                *m = Mixing::new(m.paint, c);
+            }
+        }
+        for p in Paint::ALL {
+            if Color::parse(self.draft(Field::Colour(p))) != Color::parse(p.chosen(&self.cfg.look)) {
+                self.write_colour(p);
+            }
+        }
+    }
+    /// The field of a colour says what is set.
+    pub fn write_colour(&mut self, p: Paint) {
+        let t = Color::parse(p.chosen(&self.cfg.look)).map_or(String::new(), Color::hex);
+        self.drafts.insert(Field::Colour(p), TextBox::new(&t));
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
@@ -1613,10 +1750,10 @@ pub mod tests {
         st.cfg.bar.on_screen("tv", |s| (s.hide, s.without) = (Some(Hide::Always), vec![Island::Status]));
         st.only = Some("tv".into());
         assert_eq!((st.hide_on(1), st.hide_on(2), st.only().map(|d| d.monitor)), (Hide::Never, Hide::Always, Some(2)));
-        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (7, 6));
+        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (8, 7));
         // Alone, a screen without a clock would be the only one there is.
         st.displays.remove(0);
-        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 7, None));
+        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 8, None));
     }
     #[test]
     fn the_calendar_turns_by_what_it_shows() {
@@ -1876,5 +2013,59 @@ pub mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+
+    fn state(accent: Option<u32>) -> State {
+        State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent })
+    }
+    #[test]
+    fn every_colour_can_be_chosen_and_given_back() {
+        let mut st = state(None);
+        st.recolour();
+        let before = st.pal;
+        for (p, hex) in Paint::ALL.into_iter().zip(["#010203", "#fefefe", "#ff00ff", "#fb923c", "#123456", "#00ff00"]) {
+            *p.of(&mut st.cfg.look) = hex.into();
+            st.recolour();
+            assert_eq!((p.shown(&st.pal).hex().as_str(), st.draft(Field::Colour(p))), (hex, hex));
+            p.of(&mut st.cfg.look).clear();
+            st.recolour();
+            assert_eq!((st.pal, st.draft(Field::Colour(p))), (before, ""));
+        }
+    }
+    #[test]
+    fn the_accent_of_windows_is_not_an_own_one() {
+        let mut st = state(Some(0x00ff00));
+        st.cfg.look.accent = "windows".into();
+        st.recolour();
+        assert_eq!((st.pal.accent.hex().as_str(), st.draft(Field::Colour(Paint::Accent))), ("#00ff00", ""));
+    }
+    #[test]
+    fn a_chosen_wallpaper_shows_through_without_transparency_in_windows() {
+        let mut st = state(None);
+        let solid = |st: &mut State, transparency| {
+            st.look.transparency = transparency;
+            [Glass::Live, Glass::Wallpaper, Glass::Solid].map(|g| {
+                st.cfg.look.glass = g;
+                st.solid()
+            })
+        };
+        assert_eq!(solid(&mut st, true), [false, false, true]);
+        assert_eq!(solid(&mut st, false), [true, false, true]);
+    }
+    #[test]
+    fn a_grey_keeps_the_hue_of_its_slider() {
+        let mut st = state(None);
+        let mut m = Mixing::new(Paint::Accent, smooth_core::color::rgb(0x3366cc));
+        (m.s, st.mixing) = (0.0, Some(m));
+        for (s, l) in [(0.0, m.l), (0.7, 0.0), (0.7, 1.0)] {
+            let m = Mixing { s, l, ..m };
+            (st.mixing, st.cfg.look.accent) = (Some(m), m.color().hex());
+            st.recolour();
+            assert_eq!(st.mixing, Some(m));
+        }
+        // Chosen in another way, the sliders go along.
+        st.cfg.look.accent = "#ff0000".into();
+        st.recolour();
+        assert_eq!(st.mixing, Some(Mixing::new(Paint::Accent, smooth_core::color::rgb(0xff0000))));
     }
 }

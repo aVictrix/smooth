@@ -147,7 +147,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            Island::ShowDesktop | Island::Settings => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
@@ -157,7 +157,18 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
-    island(&mut Flow::new(Some(ui), sh, st, ctx, i), st, ctx, i);
+    // In one that was made longer, the content stays in the middle.
+    let x = if crate::layout::stretched(st, i) { ((ui.p.area().w - size(st, sh, ctx, i).0) / 2.0).floor().max(0.0) } else { 0.0 };
+    island(&mut Flow { x, ..Flow::new(Some(ui), sh, st, ctx, i) }, st, ctx, i);
+    if st.arranging {
+        let (a, c) = (ui.p.area(), ui.c);
+        ui.p.stroke(a.inset(1.0, 1.0), super::radius(st, &What::Island(i), (a.w, a.h)) - 1.0, 2.0, c.accent);
+        if i.stretches() {
+            for x in [5.0, a.w - 7.5] {
+                ui.p.fill(rect(x, a.h / 2.0 - 6.0, 2.5, 12.0), 1.25, c.accent);
+            }
+        }
+    }
 }
 
 /// The meters, which need no new picture while what they say stays the same.
@@ -260,6 +271,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Settings => Some((super::settings::island_name(i).into(), Act::Open(What::Settings(Page::General)))),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
@@ -619,9 +631,12 @@ fn busy(f: &mut Flow, form: Meters, glyph: char, load: Option<f32>, lately: &std
     f.add(52.0, |ui, r| curve(ui, rect(r.x, 11.0, r.w, r.h - 22.0), lately, 30, 1.6));
 }
 
+/// The key of its picture among those of the apps.
+pub const SETTINGS: &str = "smooth:settings";
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
-    let day = Date::of(st.now);
+    let (from, day) = (f.x, Date::of(st.now));
     match i {
         Island::Pill if f.down => return brief(f, st, st.pill(ctx.monitor)),
         Island::Pill => return pill(f, st, ctx),
@@ -629,6 +644,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Settings => {
+            let own = st.cfg.bar.icons.get(SETTINGS).cloned();
+            // The glass cuts the picture to its own shape.
+            return f.add(H, |ui, r| match own.as_ref().and_then(|p| ui.st.icon(p)) {
+                Some(b) => ui.p.image(&b, r, 0.0, 1.0),
+                None => ui.p.icon(g::SETTINGS, r, 18.0, c.text),
+            });
+        }
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -939,7 +962,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
         }
         Island::Wallpaper => {
-            f.x = 5.0;
+            f.x = from + 5.0;
             let down = f.down;
             f.add(if down { 30.0 } else { 74.0 }, |ui, r| {
                 let r = if down { r.inset(5.0, 0.0) } else { r.inset(0.0, 5.0) };
