@@ -1,7 +1,17 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center"><a href="https://github.com/aVictrix/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ycz7vNBYUj">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+
+> **This is a modified copy** of [fursonek/smooth](https://github.com/fursonek/smooth) 0.7.1, changed on 30 December 2026 and under the
+> same licence (GPL-3.0). It is not the official program: [download this copy](https://github.com/aVictrix/smooth/releases/latest).
+>
+> - Any colour for accent, background, text, search box and caret, ready-made sets, and your own sets under a name (*Settings → Colours*).
+> - Transparency of the glass, from nearly clear to nearly solid.
+> - Islands stand wherever you drag them along the edge, as long as you like (right click → *Arrange the bar*).
+> - The settings are a window of their own, with a button on the bar that can have your own picture.
+> - A hidden bar leaves more slowly, except for something full screen.
+> - It never looks for new versions, because an official one would replace these changes.
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
@@ -11,13 +21,11 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 > **State: 0.7, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
-<p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
-
 ## What it does
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, graphics card, disks, network, AI plan
-limits, GitHub activity, screen time, wallpaper. Drag islands and apps to reorder them, within the middle of the bar or to one of its
-ends, or put them all on one strip of glass from side to side. Icons grow under the pointer, windows show live previews
+limits, GitHub activity, screen time, wallpaper. Drag apps to reorder them; right click → *Arrange the bar* lets you
+drag the islands anywhere along the edge and pull their ends to make them longer. Or put them all on one strip of glass from side to side. Icons grow under the pointer, windows show live previews
 that can be dragged to where the window should go, a program that wants you turns amber. It appears on every screen, at
 the bottom, at the top or upright at one of the sides. It can hide by itself, always or only while a window reaches it:
 touch the edge of the screen and it comes out from under the pointer, spreading to both sides. If you like, it also comes out
@@ -163,8 +171,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest), or `smooth-arm64.exe` for a PC with
-an ARM processor. It is one file:
+Download `smooth.exe` from the [latest release](https://github.com/aVictrix/smooth/releases/latest). It is one file, for x64:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -178,7 +185,7 @@ The file is not signed, so Windows may warn about it the first time. To build it
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
 
 **If Microsoft Defender calls it a trojan**, first check that your file is the published one. In PowerShell, this should print the sum
-that the [release page](https://github.com/fursonek/smooth/releases) shows next to the file:
+that the [release page](https://github.com/aVictrix/smooth/releases) shows next to the file:
 
 ```
 (Get-FileHash .\smooth.exe -Algorithm SHA256).Hash
@@ -188,18 +195,15 @@ If it differs, do not run the file. If it is the same, you have the published fi
 a [suspected false alarm](https://www.microsoft.com/wdsi/filesubmission), with the name Defender gave. Names that end in `!ml` come from
 machine learning and not from a known virus, but only Microsoft can take the detection back. Please leave Defender switched on.
 
-From 0.6.0 on, each release also carries a proof that GitHub built it from this source:
-`gh attestation verify smooth.exe -R fursonek/smooth`.
+The files of this copy are built on a PC and not by GitHub, so they carry no proof of their build as the official ones do.
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
 *Settings → Privacy* writes the settings into a file for another PC, and reads them from one.
 
-Needs Windows 11, on x64 or ARM64. It is made on build 26300 and used on others.
+Needs Windows 11; the published file is for x64. It is made on build 26300 and used on others.
 
-**Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
-it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
-again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
+**Updates** do not come from inside in this copy. Download the new file and run it instead of the old one; the settings stay.
 
 ## What it costs
 
@@ -219,13 +223,10 @@ time at rest comes from reading the load for the islands every two seconds, and 
 
 ## Privacy
 
-There is no telemetry and no account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
-day Smooth asks GitHub whether there is a new version. GitHub sees what it sees of every visitor, an address and the name of the program. Everything
-else talks to the network only once you switch it on:
+There is no telemetry and no account, and this copy does not look for new versions. It talks to the network only for what you switch on:
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
 | Weather, and the air if you ask for it | what you type to find your town, then its coordinates (or those of where you are, to about a kilometre, if you choose that), to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
