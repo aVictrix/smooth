@@ -169,7 +169,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Bar if st.arranging => {
             let mut v = vec![i(g::CHECK, tr("Done"), Act::Arrange)];
-            if !st.cfg.bar.places.is_empty() || !st.cfg.bar.widths.is_empty() {
+            // A dock is one already.
+            if !st.cfg.bar.dock && (!st.cfg.bar.places.is_empty() || !st.cfg.bar.widths.is_empty()) {
                 v.push(i(
                     g::RESTART,
                     tr("Back to one row"),

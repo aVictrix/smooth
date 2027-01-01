@@ -525,6 +525,8 @@ pub struct Bar {
     /// How far the bar is from the edge of the screen, in units of the interface.
     pub distance: f32,
     pub backing: Backing,
+    /// All islands in one row on one piece of glass, as the Dock of macOS. The places put by hand are kept for when it is off again.
+    pub dock: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -864,9 +866,9 @@ impl Bar {
     pub const RECENT_MAX: u8 = 5;
 
     /// Whether panels open beside the bar and leave the islands where they are. Next to an upright one they always do: most
-    /// are so high that hardly an island would keep its place.
+    /// are so high that hardly an island would keep its place. Those of a dock do too, or it would be as wide as they are.
     pub fn floats(&self) -> bool {
-        self.floating_panels || self.edge.upright()
+        self.floating_panels || self.dock || self.edge.upright()
     }
     /// How far an icon really grows: big ones have less room before they lie on their neighbours.
     pub fn grows(&self) -> f32 {
@@ -1277,6 +1279,7 @@ impl Default for Bar {
             reserve_space: true,
             distance: 8.0,
             backing: Backing::Off,
+            dock: false,
             icon_size: 26.0,
             magnify: true,
             growth: 1.4,

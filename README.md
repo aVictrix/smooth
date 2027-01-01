@@ -3,12 +3,13 @@
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 <p align="center"><a href="https://github.com/aVictrix/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ycz7vNBYUj">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
 
-> **This is a modified copy** of [fursonek/smooth](https://github.com/fursonek/smooth) 0.7.1, changed on 30 December 2026 and under the
+> **This is a modified copy** of [fursonek/smooth](https://github.com/fursonek/smooth) 0.7.1, changed on 1 January 2027 and under the
 > same licence (GPL-3.0). It is not the official program: [download this copy](https://github.com/aVictrix/smooth/releases/latest).
 >
 > - Any colour for accent, background, text, search box and caret, ready-made sets, and your own sets under a name (*Settings → Colours*).
 > - Transparency of the glass, from nearly clear to nearly solid.
 > - Islands stand wherever you drag them along the edge, as long as you like (right click → *Arrange the bar*).
+> - One switch turns the bar into something like the macOS Dock: a single rounded, see-through strip in the middle (*Settings → Bar → Layout*).
 > - The settings are a window of their own, with a button on the bar that can have your own picture.
 > - A hidden bar leaves more slowly, except for something full screen.
 > - It never looks for new versions, because an official one would replace these changes.

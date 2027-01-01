@@ -175,6 +175,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.backing = Backing::Always;
             return Some(vec![]);
         }
+        "bar-dock" => {
+            st.cfg.bar.dock = true;
+            return Some(vec![]);
+        }
         "bar-airplane" | "bar-charging" | "bar-saver" | "bar-low" => {
             let b = st.battery.as_mut()?;
             match name {
@@ -894,8 +898,9 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
         }
         match list.first() {
             None => {
-                let whole = st.cfg.bar.backing == Backing::Always;
-                if whole {
+                let (dock, strip) = (st.cfg.bar.dock, st.cfg.bar.backing == Backing::Always && !st.cfg.bar.dock);
+                let whole = dock || strip;
+                if strip {
                     let r = edge.place((w, h), Seat { at: -4.0, len: edge.turn((w, h)).0 + 8.0, off: -4.0, deep: layout::strip(st) + 4.0 });
                     p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
                     p.stroke(r, 0.0, 1.0, st.pal.rim.0);
@@ -906,6 +911,13 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                     Edge::Right => (w - ctx.w, 0.0),
                     Edge::Top | Edge::Left => (0.0, 0.0),
                 };
+                if dock {
+                    let (r, radius) = layout::dock(st, ctx, all.iter().map(|a| a.1));
+                    let pal = st.pal.dock();
+                    let r = r.offset(cut.0, cut.1);
+                    p.fill_gradient(r, radius, &[(0.0, pal.tint.0), (1.0, pal.tint.1)], false);
+                    p.stroke(r, radius, 1.0, pal.rim.0);
+                }
                 let sunk = edge.inward(if whole { -layout::sink(st) } else { 0.0 });
                 for (i, r) in &all {
                     let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));

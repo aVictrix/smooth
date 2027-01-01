@@ -21,9 +21,23 @@ pub fn more_apps(st: &State, sh: &Shared, mut ctx: Ctx) -> bool {
     islands(st, sh, &mut ctx, None);
     st.tasks_on(ctx.monitor).len() > ctx.apps
 }
-/// How far the islands move towards the edge to lie in the middle of the strip, when that is one piece of glass.
+/// How far the islands move towards the edge to lie in the middle of the strip, when that is one piece of glass. A dock is
+/// made around them.
 pub fn sink(st: &State) -> f32 {
+    if st.cfg.bar.dock {
+        return 0.0;
+    }
     ((st.cfg.bar.distance - 4.0) / 2.0).round()
+}
+
+/// The glass of a dock with these islands on it, and how round it is.
+pub fn dock(st: &State, ctx: Ctx, islands: impl Iterator<Item = Rect>) -> (Rect, f32) {
+    const PAD: f32 = 6.0;
+    let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+    let (from, to) = islands.map(|r| edge.seat(screen, r)).fold((f32::MAX, 0.0f32), |a, s| (a.0.min(s.at), a.1.max(s.end())));
+    let (at, off) = ((from - PAD).clamp(0.0, edge.turn(screen).0), (st.cfg.bar.distance - 4.0).max(0.0));
+    let len = ((to + PAD).min(edge.turn(screen).0) - at).max(0.0);
+    (edge.place(screen, Seat { at, len, off, deep: strip(st) - off }), 24.0 * st.cfg.look.corners / 100.0)
 }
 
 /// Whether the islands go from right to left, as the taskbar of Windows does in such a language. An upright bar stays on the
@@ -34,7 +48,7 @@ pub fn mirrored(st: &State) -> bool {
 
 /// Whether the islands lie where somebody put each of them. An upright bar keeps its three rows.
 pub fn by_hand(st: &State) -> bool {
-    !st.cfg.bar.places.is_empty() && !st.cfg.bar.edge.upright()
+    !st.cfg.bar.places.is_empty() && !st.cfg.bar.dock && !st.cfg.bar.edge.upright()
 }
 /// Whether an island was made longer than its content.
 pub fn stretched(st: &State, i: Island) -> bool {
@@ -90,7 +104,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         i.w += more;
         free -= more;
     }
-    let zones = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
+    // A dock is one row, in the order of all three.
+    let zone = |i: Island| if bar.dock { Some(Zone::Middle) } else { bar.zone(i) };
+    let zones = Bar::ZONES.map(|z| items.iter().filter(|i| zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
     let mut placed = if by_hand(st) {
         spread(&zones.iter().flatten().map(|i| (*i, bar.places.get(&i.kind).copied())).collect::<Vec<_>>(), width, GAP, margin)
     } else {
@@ -164,7 +180,7 @@ fn inset(st: &State, monitor: isize) -> f32 {
 /// How tall a panel of an island can be.
 pub fn room(st: &State, ctx: Ctx) -> f32 {
     // Beside an upright bar it has all of the height.
-    let over_the_bar = st.cfg.bar.floating_panels && !st.cfg.bar.edge.upright();
+    let over_the_bar = st.cfg.bar.floats() && !st.cfg.bar.edge.upright();
     ctx.h - if over_the_bar { inset(st, ctx.monitor) + MARGIN } else { 24.0 }
 }
 /// The same island expands in place or anchors the floating widget.
@@ -192,7 +208,7 @@ pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
 pub fn alone(st: &State, ctx: Ctx, len: f32) -> f32 {
     let whole = st.cfg.bar.edge.turn((ctx.w, ctx.h)).0;
     let far = (whole - st.cfg.bar.distance - len).floor();
-    match st.cfg.bar.zone(Island::Pill) {
+    match st.cfg.bar.zone(Island::Pill).filter(|_| !st.cfg.bar.dock) {
         Some(Zone::Left) => {
             if mirrored(st) {
                 far
@@ -778,6 +794,28 @@ mod tests {
         }
         st.cfg.bar.edge = Edge::Left;
         assert!(!by_hand(&st));
+    }
+    #[test]
+    fn a_dock_is_one_row_on_one_piece_of_glass_and_forgets_nothing() {
+        let sh = Gfx::fonts().unwrap();
+        for (edge, w, h) in [(Edge::Bottom, 1920.0, 1080.0), (Edge::Top, 1280.0, 720.0), (Edge::Left, 1920.0, 1080.0), (Edge::Bottom, 800.0, 600.0)] {
+            let (mut ctx, mut st) = screen(w, h);
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.put(Island::Settings, Some(Zone::Right));
+            (st.cfg.bar.places, st.cfg.bar.widths) = ([(Island::Status, 0.05)].into(), [(Island::Apps, 0.5)].into());
+            let (cfg, before) = (st.cfg.clone(), islands(&st, &sh, &mut ctx, None));
+            st.cfg.bar.dock = true;
+            let v = islands(&st, &sh, &mut ctx, None);
+            let seats: Vec<_> = v.iter().map(|p| edge.seat((w, h), p.1)).collect();
+            assert!(seats.windows(2).all(|s| (s[1].at - s[0].end() - GAP).abs() <= 1.0), "{edge:?}: {seats:?}");
+            let (glass, _) = dock(&st, ctx, v.iter().map(|p| p.1));
+            assert!(v.iter().all(|(_, r)| glass.x <= r.x && glass.y <= r.y && glass.right() >= r.right() && glass.bottom() >= r.bottom()), "{edge:?}: {glass:?}");
+            let s = edge.seat((w, h), glass);
+            assert!(s.at >= 0.0 && s.end() <= edge.turn((w, h)).0 && s.off >= 0.0, "{edge:?}: {s:?}");
+            assert!((s.middle() - edge.turn((w, h)).0 / 2.0).abs() <= 1.0, "{edge:?}: in the middle");
+            st.cfg.bar.dock = false;
+            assert!(st.cfg == cfg && islands(&st, &sh, &mut ctx, None) == before);
+        }
     }
     #[test]
     fn a_longer_island_takes_only_room_nobody_needs() {

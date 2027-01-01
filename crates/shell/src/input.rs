@@ -12,7 +12,7 @@ use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev, Touch};
 use smooth_compose::reading::starts_rtl;
-use smooth_core::config::{Bar, General, Island, Look, Scrolling, TrayDrop, Wheel};
+use smooth_core::config::{Bar, General, Island, Look, Scrolling, TrayDrop, Wheel, Zone};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
 use smooth_core::i18n::{plural, tr};
@@ -1152,6 +1152,19 @@ impl App {
         let (least, w) = (crate::views::bar::size(&self.st, &s.gfx.shared, s.ctx, i).0, s.ctx.w);
         let new = stretch(row, i, right, to, least, w, GAP, self.st.cfg.bar.distance);
         let Some(me) = new.iter().find(|p| p.kind == i).copied() else { return };
+        if self.st.cfg.bar.dock {
+            // It stays in the middle of the screen, so both ends move.
+            let Some(old) = row.iter().find(|p| p.kind == i).copied() else { return };
+            let out = if right { to - old.x - old.w } else { old.x - to };
+            let free = w - 2.0 * self.st.cfg.bar.distance + GAP - row.iter().map(|p| p.w + GAP).sum::<f32>();
+            let long = (old.w + (2.0 * out).min(free.max(0.0))).round().max(least);
+            self.shown.held = Some((self.screens[n].m.id, i, old.x + old.w / 2.0));
+            self.dirty |= topic::VIEW;
+            return self.set(|c| match long > least {
+                true => drop(c.bar.widths.insert(i, long / w)),
+                false => drop(c.bar.widths.remove(&i)),
+            });
+        }
         self.shown.held = Some((self.screens[n].m.id, i, me.x + me.w / 2.0));
         self.dirty |= topic::VIEW;
         let places: Vec<_> = new.iter().map(|p| (p.kind, self.part(p.x + p.w / 2.0, w))).collect();
@@ -1165,6 +1178,9 @@ impl App {
     }
     /// The island is put with its middle at `x`. The first one to be moved leaves the rows, so the others must know where they stood.
     fn place_island(&mut self, n: usize, i: Island, x: f32) {
+        if self.st.cfg.bar.dock {
+            return self.drag_island(n, i, x);
+        }
         self.shown.held = Some((self.screens[n].m.id, i, x));
         self.dirty |= topic::VIEW;
         let w = self.screens[n].ctx.w;
@@ -1205,16 +1221,25 @@ impl App {
         };
         let Some(held) = s.island(i).map(|r| item(i, r)) else { return };
         // What has found no room on this screen keeps its place next to the others.
-        let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.zone(b.0) == Some(z)).map(|b| item(b.0, b.1.rect)).collect::<Vec<_>>());
+        let dock = bar.dock;
+        let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| if dock { z == Zone::Middle } else { bar.zone(b.0) == Some(z) }).map(|b| item(b.0, b.1.rect)).collect::<Vec<_>>());
         let Some(now) = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))) else { return };
         let others = rows.map(|r| r.into_iter().filter(|k| k.kind != i).collect::<Vec<_>>());
         let whole = s.edge.turn((s.ctx.w, s.ctx.h)).0;
         // From where the bar begins.
         let x = if crate::layout::mirrored(&self.st) { whole - x } else { x };
         let to = drop_at([&others[0], &others[1], &others[2]], held, x, now, whole, GAP, bar.distance);
+        // Past the ends of a dock there is nothing.
+        let to = match to.0 {
+            0 if dock => (1, 0),
+            2 if dock => (1, others[1].len()),
+            _ => to,
+        };
         if to != now {
             let after = to.1.checked_sub(1).map(|k| others[to.0][k].kind);
-            self.set(|c| c.bar.move_to(i, Bar::ZONES[to.0], after));
+            // The one row of a dock goes through all three, so it joins that of its neighbour.
+            let beside = after.or(others[1].first().map(|k| k.kind)).filter(|_| dock).and_then(|k| bar.zone(k));
+            self.set(|c| c.bar.move_to(i, beside.unwrap_or(Bar::ZONES[to.0]), after));
         }
     }
 

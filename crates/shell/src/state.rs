@@ -1123,6 +1123,10 @@ impl State {
             Glass::Solid => true,
         }
     }
+    /// Whether the glass of the dock shows the windows behind it, whatever glass everything else is made of.
+    pub fn live_dock(&self) -> bool {
+        self.cfg.bar.dock && self.contrast.is_none() && self.look.transparency && !self.saving() && os::util::live_glass()
+    }
     /// The palette from the settings, and whatever shows a colour in step with it.
     pub fn recolour(&mut self) {
         self.pal = self.palette(&self.cfg.look);

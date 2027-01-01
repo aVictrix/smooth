@@ -296,6 +296,12 @@ impl Palette {
         }
         self
     }
+    /// The glass of the Dock of macOS, dark or light as this is. Everything on it stays as it is.
+    pub fn dock(mut self) -> Self {
+        let (glass, line) = if self.dark { (rgb(0x1e1e20).alpha(0.6), 0.22) } else { (rgb(0xf6f6f6).alpha(0.5), 0.5) };
+        (self.tint, self.rim) = ((glass, glass), (Color::WHITE.alpha(line), Color::WHITE.alpha(line * 0.6)));
+        self
+    }
     /// For what lies on `back`: text and accent, unless they would be lost there.
     pub fn on(mut self, back: Color) -> Self {
         if self.text.contrast(back) < 4.5 {
